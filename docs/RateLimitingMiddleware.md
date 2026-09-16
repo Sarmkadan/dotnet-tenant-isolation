@@ -1,85 +1,89 @@
-# RateLimitingMiddleware
+# Rate-limiting middleware
 
-A middleware component that enforces rate limiting on HTTP requests based on a configurable token bucket algorithm. It tracks request consumption per minute and calculates reset times to prevent abuse while allowing graceful degradation under load.
+`RateLimitingMiddleware` applies an in-memory, one-minute sliding-window rate limit to incoming HTTP requests. Limits are tracked independently for each tenant and client IP pair.
 
-## API
+## Registration and pipeline placement
 
-### `public RateLimitingMiddleware`
+Add the middleware with `UseRateLimiting` and optionally supply `RateLimitOptions`:
 
-Initializes a new instance of the `RateLimitingMiddleware` with default settings (100 requests per minute, 60-second retry window, and enabled state).
+```csharp
+using TenantIsolation.Middleware;
 
-### `public async Task InvokeAsync(HttpContext context)`
+app.UseMiddleware<TenantResolutionMiddleware>();
+app.UseRateLimiting(new RateLimitOptions
+{
+    RequestsPerMinute = 120,
+    RetryAfterSeconds = 30
+});
+```
 
-Invokes the middleware to process the HTTP request.
+Place tenant resolution, or another component that sets `HttpContext.Items["TenantId"]`, before rate limiting when each tenant should receive independent buckets. If rate limiting runs first, requests are assigned to the `anonymous` tenant instead.
 
-- **Parameters**
-  - `context`: The `HttpContext` containing the incoming request and response.
-- **Return Value**
-  - A `Task` representing the asynchronous operation.
-- **Throws**
-  - `ArgumentNullException`: If `context` is `null`.
+`UseTenantIsolationPhase2Middleware()` also registers `RateLimitingMiddleware`, but its current pipeline order places rate limiting before `TenantResolutionMiddleware`. Requests using that aggregate registration are therefore keyed as anonymous unless an earlier component has already populated `HttpContext.Items["TenantId"]`.
 
-### `public DateTime ResetTime`
+## Bucket key and per-tenant limits
 
-Gets the timestamp when the current rate limit window resets.
+The middleware constructs a bucket key from:
 
-- **Remarks**
-  - Calculated as the next whole minute boundary from the first request in the current window.
+- The value of `HttpContext.Items["TenantId"]`, converted to a string. A missing key uses `anonymous`; a present key whose value is `null` results in an empty tenant portion.
+- `HttpContext.Connection.RemoteIpAddress`. A missing address uses `unknown`.
 
-### `public RateLimitBucket PublicRateLimitBucket { get; }`
+The resulting key has the form `<tenant>:<IP address>`. Consequently, the same tenant receives separate buckets for different client IP addresses, and different tenants receive separate buckets even when they use the same IP address.
 
-Gets the current rate limit bucket tracking token consumption.
+`RequestsPerMinute` is one application-wide setting applied when each bucket is created; the middleware does not accept different configured limits for individual tenants. Buckets and counters are local to a middleware instance, so they are not shared between application processes or servers and are lost when the process restarts.
 
-- **Remarks**
-  - The bucket is initialized on first use and reset at each window boundary.
+## Sliding-window algorithm
 
-### `public bool TryConsumeToken()`
+Each bucket stores the UTC timestamp of every accepted request. For each non-health request, the middleware:
 
-Attempts to consume a token from the rate limit bucket.
+1. Finds or creates the bucket for the tenant/IP key.
+2. Removes timestamps strictly older than one minute.
+3. Accepts the request when the number of retained timestamps is less than `RequestsPerMinute`, then records the current timestamp.
+4. Rejects the request when the retained timestamp count is already at the limit. Rejected requests are not added to the queue.
 
-- **Return Value**
-  - `true` if a token was consumed; otherwise, `false`.
-- **Remarks**
-  - Returns `false` if the bucket is empty or disabled.
+Access to an individual timestamp queue is protected by a lock, while the collection of buckets is a `ConcurrentDictionary`. Different keys can therefore be processed independently, and concurrent requests for the same key cannot consume the same remaining slot.
 
-### `public int RequestsPerMinute { get; set; }`
+After an accepted request, the bucket's `ResetTime` is set to one minute after that request. This value is exposed in the response as informational metadata; because the request timestamps form a sliding window, capacity may become available earlier as the oldest timestamps expire.
 
-Gets or sets the maximum number of requests allowed per minute.
+Bucket cleanup is attempted during request processing only after the dictionary contains more than 1,000 entries. At that point, entries whose recorded `ResetTime` has passed are removed.
 
-- **Default**
-  - `100`
-- **Remarks**
-  - Changing this value resets the current bucket.
+## Successful requests
 
-### `public int RetryAfterSeconds { get; set; }`
+An accepted request continues to the next middleware. Before doing so, provided the response has not already started, rate-limit metadata is added:
 
-Gets or sets the number of seconds to wait before retrying after a rate limit is exceeded.
+| Header | Value |
+| --- | --- |
+| `X-RateLimit-Limit` | The configured `RequestsPerMinute` value. |
+| `X-RateLimit-Remaining` | The limit minus the accepted requests currently retained in the bucket, with a minimum of zero. |
+| `X-RateLimit-Reset` | The bucket's `ResetTime`, formatted as an ISO 8601 round-trip timestamp. |
 
-- **Default**
-  - `60`
-- **Remarks**
-  - Affects the `Retry-After` header in responses.
+These headers are set before the downstream pipeline runs. Downstream middleware or the endpoint can change them.
 
-### `public bool Enabled { get; set; }`
+## Limit-exceeded response
 
-Gets or sets a value indicating whether rate limiting is active.
+When a bucket has reached its limit, the middleware does not call the next component. It returns:
 
-- **Default**
-  - `true`
-- **Remarks**
-  - When `false`, all requests bypass rate limiting.
+- HTTP status `429 Too Many Requests`.
+- Content type `application/json`.
+- `Retry-After` set to the configured `RetryAfterSeconds` value.
+- The following JSON body:
 
-### `public static IApplicationBuilder UseRateLimiting(IApplicationBuilder app)`
+```json
+{"code":"RATE_LIMIT_EXCEEDED","message":"Too many requests. Please try again later."}
+```
 
-Adds the `RateLimitingMiddleware` to the request pipeline.
+The `Retry-After` value is configuration-driven; it is not calculated from the oldest timestamp in the bucket. The normal `X-RateLimit-*` headers are not added to the rejected response.
 
-- **Parameters**
-  - `app`: The `IApplicationBuilder` instance.
-- **Return Value**
-  - The `IApplicationBuilder` for method chaining.
-- **Throws**
-  - `ArgumentNullException`: If `app` is `null`.
+## Health-check bypass
 
-## Usage
+Paths matched by `Request.Path.StartsWithSegments("/health")` bypass bucket lookup and counting, receive no rate-limit headers from this middleware, and proceed directly to the next component. This includes `/health` and child paths such as `/health/ready`, but not paths such as `/healthcheck`.
 
-### Basic Setup
+## Configuration
+
+| Option | Default | Behavior |
+| --- | --- | --- |
+| `RequestsPerMinute` | `60` | Maximum accepted requests in the preceding one-minute window for each tenant/IP bucket. |
+| `RetryAfterSeconds` | `60` | Literal value returned in the `Retry-After` header after rejection. |
+| `Enabled` | `true` | Present on `RateLimitOptions`, but the current middleware does not read it. Setting it to `false` does not disable rate limiting. |
+
+To omit rate limiting, do not register this middleware in the request pipeline.
