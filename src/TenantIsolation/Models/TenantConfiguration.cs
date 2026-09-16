@@ -152,4 +152,35 @@ public class TenantConfiguration
 
         return true;
     }
+
+    /// <summary>
+    /// Returns a string representation that avoids exposing secrets in output
+    /// </summary>
+    /// <returns>A concise human-readable representation of the configuration</returns>
+    public override string ToString()
+    {
+        string valueDisplay;
+        if (string.IsNullOrEmpty(Value))
+        {
+            valueDisplay = "[empty]";
+        }
+        else if (IsEncrypted)
+        {
+            valueDisplay = "[REDACTED]";
+        }
+        else
+        {
+            // For non-encrypted values, show first 20 chars + ellipsis if longer
+            if (Value.Length <= 20)
+            {
+                valueDisplay = Value;
+            }
+            else
+            {
+                valueDisplay = Value.Substring(0, 20) + "...";
+            }
+        }
+
+        return $"TenantConfiguration {{ Id={Id}, TenantId={TenantId}, Key={Key}, Value={valueDisplay}, ValueType={ValueType}, IsEncrypted={IsEncrypted}, IsRequired={IsRequired}, IsOverridable={IsOverridable} }}";
+    }
 }
