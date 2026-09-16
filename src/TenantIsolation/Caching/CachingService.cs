@@ -50,6 +50,8 @@ public class CacheStatistics
 
 public class CachingService : ICachingService
 {
+    private static readonly TimeSpan NoExpiration = TimeSpan.MaxValue;
+
     private readonly ICacheProvider _cacheProvider;
     private readonly ILogger<CachingService> _logger;
     private int _cacheHits;
@@ -125,7 +127,7 @@ public class CachingService : ICachingService
 
         var vt = _cacheProvider.SetAsync(key, value, expiration);
         _logger.LogDebug("Set cache value for key '{Key}' with expiration {Expiration}",
-            key, expiration ?? TimeSpan.MaxValue);
+            key, expiration ?? NoExpiration);
         return vt;
     }
 
@@ -174,6 +176,9 @@ public class CachingService : ICachingService
 /// </summary>
 public class TenantAwareCachingService : ICachingService
 {
+    private const string TenantContextItemKey = "TenantId";
+    private const string TenantCacheKeySeparator = ":";
+
     private readonly ICachingService _innerService;
     private readonly IHttpContextAccessor _contextAccessor;
     private readonly ILogger<TenantAwareCachingService> _logger;
@@ -190,12 +195,12 @@ public class TenantAwareCachingService : ICachingService
 
     private string GetTenantAwareKey(string key)
     {
-        var tenantId = _contextAccessor.HttpContext?.Items["TenantId"]?.ToString();
+        var tenantId = _contextAccessor.HttpContext?.Items[TenantContextItemKey]?.ToString();
         if (string.IsNullOrEmpty(tenantId))
             return key;
 
         // string.Concat avoids the intermediate format string allocation of $"{tenantId}:{key}".
-        return string.Concat(tenantId, ":", key);
+        return string.Concat(tenantId, TenantCacheKeySeparator, key);
     }
 
     public Task<T?> GetOrFetchAsync<T>(string key, Func<Task<T>> fetchFunc, TimeSpan? expiration = null)
