@@ -23,6 +23,8 @@ namespace TenantIsolation.Middleware;
 /// </summary>
 public class TenantResolutionMiddleware
 {
+    private const string TenantIdContextKey = "TenantId";
+
     private readonly RequestDelegate _next;
     private readonly ILogger<TenantResolutionMiddleware> _logger;
     private readonly TenantIsolationOptions _tenantIsolationOptions;
@@ -79,9 +81,9 @@ public class TenantResolutionMiddleware
             {
                 _logger.LogDebug("Tenant {TenantId} resolved from cache for request {RequestPath}", cachedTenant.Id, context.Request.Path);
                 context.Items[TenantConstants.CurrentTenantContextKey] = cachedTenant;
-                context.Items["TenantId"] = cachedTenant.Id;
-                context.Response.Headers["X-Tenant-Id"] = cachedTenant.Id.ToString();
-                context.Response.Headers["X-Tenant-Slug"] = cachedTenant.Slug;
+                context.Items[TenantIdContextKey] = cachedTenant.Id;
+                context.Response.Headers[TenantConstants.TenantIdHeader] = cachedTenant.Id.ToString();
+                context.Response.Headers[TenantConstants.TenantSlugHeader] = cachedTenant.Slug;
                 await _next(context);
                 return;
             }
@@ -115,14 +117,14 @@ public class TenantResolutionMiddleware
             }
 
             context.Items[TenantConstants.CurrentTenantContextKey] = tenant;
-            context.Items["TenantId"] = tenant.Id;
+            context.Items[TenantIdContextKey] = tenant.Id;
 
             _logger.LogInformation("Tenant {TenantId} resolved for request {RequestPath}",
                 tenant.Id, context.Request.Path);
 
             // Add tenant info to response headers
-            context.Response.Headers["X-Tenant-Id"] = tenant.Id.ToString();
-            context.Response.Headers["X-Tenant-Slug"] = tenant.Slug;
+            context.Response.Headers[TenantConstants.TenantIdHeader] = tenant.Id.ToString();
+            context.Response.Headers[TenantConstants.TenantSlugHeader] = tenant.Slug;
 
             await _next(context);
         }
