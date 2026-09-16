@@ -268,6 +268,7 @@ public class User
     /// <summary>
     /// Returns a concise string representation of the user.
     /// </summary>
+    /// <returns>A string containing the user's Id, TenantId, OrganizationId, Email, FirstName, and LastName.</returns>
     public override string ToString()
     {
         return $"User {{ Id = {Id}, TenantId = {TenantId}, OrganizationId = {OrganizationId}, Email = {Email}, FirstName = {FirstName}, LastName = {LastName} }}";
