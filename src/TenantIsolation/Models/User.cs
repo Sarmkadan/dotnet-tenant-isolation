@@ -266,11 +266,12 @@ public class User
     }
 
     /// <summary>
-    /// Returns a concise string representation of the user.
+    /// Returns a concise, human-readable string representation of the user.
+    /// Sensitive fields such as <see cref="PasswordHash"/> are intentionally excluded to prevent data leakage.
     /// </summary>
-    /// <returns>A string containing the user's Id, TenantId, OrganizationId, Email, FirstName, and LastName.</returns>
+    /// <returns>A formatted string containing non-sensitive user details.</returns>
     public override string ToString()
     {
-        return $"User {{ Id = {Id}, TenantId = {TenantId}, OrganizationId = {OrganizationId}, Email = {Email}, FirstName = {FirstName}, LastName = {LastName} }}";
+        return $"User {{ Id = {Id}, Email = {Email}, Name = {FirstName} {LastName}, Role = {Role}, IsActive = {IsActive} }}";
     }
 }
