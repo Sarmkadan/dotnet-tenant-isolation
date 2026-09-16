@@ -25,6 +25,23 @@ namespace TenantIsolation.Integration;
 /// </summary>
 public class WebhookDeliveryService : IWebhookDeliveryService
 {
+    private const string HttpClientName = "webhook";
+    private const string JsonMediaType = "application/json";
+    private const string SignatureHeaderName = "X-Signature";
+    private const string EventIdHeaderName = "X-Event-Id";
+    private const string EventTypeHeaderName = "X-Event-Type";
+    private const string TenantIdHeaderName = "X-Tenant-Id";
+    private const int InitialRetryCount = 0;
+    private const int InitialAttemptNumber = 1;
+    private const int ServerErrorStatusCode = 500;
+    private const int ExponentialBackoffBase = 2;
+    private const int JitterRangeDivisor = 2;
+    private const int CircuitBreakerFailureThresholdPercent = 50;
+    private const int CircuitBreakerMinimumThroughput = 10;
+    private static readonly TimeSpan DefaultRetryAfterDelay = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan CircuitBreakerSamplingPeriod = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan CircuitBreakerOpenDuration = TimeSpan.FromSeconds(30);
+
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<WebhookDeliveryService> _logger;
     private readonly ConcurrentDictionary<string, CircuitBreaker> _circuitBreakers;
@@ -62,7 +79,7 @@ public class WebhookDeliveryService : IWebhookDeliveryService
         var stopwatch = Stopwatch.StartNew();
         var result = new WebhookDeliveryResult
         {
-            RetryCount = 0
+            RetryCount = InitialRetryCount
         };
 
         try
@@ -86,19 +103,19 @@ public class WebhookDeliveryService : IWebhookDeliveryService
 
             // Create HTTP request with timeout
             using var cts = new CancellationTokenSource(endpoint.Timeout);
-            var client = _httpClientFactory.CreateClient("webhook");
-            var content = new StringContent(json, Encoding.UTF8, "application/json");
+            var client = _httpClientFactory.CreateClient(HttpClientName);
+            var content = new StringContent(json, Encoding.UTF8, JsonMediaType);
 
             // Add signature header if available
             if (!string.IsNullOrEmpty(signedPayload.Signature))
             {
-                content.Headers.Add("X-Signature", signedPayload.Signature);
+                content.Headers.Add(SignatureHeaderName, signedPayload.Signature);
             }
 
             // Add correlation headers for tracing
-            content.Headers.Add("X-Event-Id", payload.EventId);
-            content.Headers.Add("X-Event-Type", payload.EventType);
-            content.Headers.Add("X-Tenant-Id", payload.TenantId.ToString());
+            content.Headers.Add(EventIdHeaderName, payload.EventId);
+            content.Headers.Add(EventTypeHeaderName, payload.EventType);
+            content.Headers.Add(TenantIdHeaderName, payload.TenantId.ToString());
 
             _logger.LogInformation(
                 "Delivering webhook to {Url} for event {EventId} (attempt 1)",
@@ -109,7 +126,7 @@ public class WebhookDeliveryService : IWebhookDeliveryService
             var response = await client.PostAsync(endpoint.Url, content, cts.Token);
 
             result.HttpStatusCode = (int)response.StatusCode;
-            result.RetryCount = 0;
+            result.RetryCount = InitialRetryCount;
 
             // Handle response
             if (response.IsSuccessStatusCode)
@@ -134,7 +151,7 @@ public class WebhookDeliveryService : IWebhookDeliveryService
             else
             {
                 // Handle 5xx errors with retry logic
-                if ((int)response.StatusCode >= 500 && endpoint.MaxRetries > 0)
+                if ((int)response.StatusCode >= ServerErrorStatusCode && endpoint.MaxRetries > InitialRetryCount)
                 {
                     result = await HandleRetryableErrorAsync(
                         payload,
@@ -264,7 +281,7 @@ public class WebhookDeliveryService : IWebhookDeliveryService
         WebhookDeliveryResult result,
         Stopwatch stopwatch)
     {
-        var retryCount = 0;
+        var retryCount = InitialRetryCount;
         var lastError = string.Empty;
         var errorContent = await response.Content.ReadAsStringAsync();
 
@@ -276,7 +293,7 @@ public class WebhookDeliveryService : IWebhookDeliveryService
             // Respect Retry-After header if present and configured
             if (endpoint.RespectRetryAfter && response.Headers.RetryAfter != null)
             {
-                var retryDelay = response.Headers.RetryAfter.Delta ?? TimeSpan.FromSeconds(5);
+                var retryDelay = response.Headers.RetryAfter.Delta ?? DefaultRetryAfterDelay;
                 _logger.LogInformation(
                     "Respecting Retry-After header: waiting {Delay}s before retry {RetryCount}/{MaxRetries}",
                     retryDelay.TotalSeconds,
@@ -288,8 +305,8 @@ public class WebhookDeliveryService : IWebhookDeliveryService
             else
             {
                 // Exponential backoff with jitter
-                var delayMs = endpoint.BaseDelayMilliseconds * (int)Math.Pow(2, retryCount - 1);
-                var jitter = Random.Shared.Next(0, delayMs / 2);
+                var delayMs = endpoint.BaseDelayMilliseconds * (int)Math.Pow(ExponentialBackoffBase, retryCount - InitialAttemptNumber);
+                var jitter = Random.Shared.Next(InitialRetryCount, delayMs / JitterRangeDivisor);
                 var actualDelay = delayMs + jitter;
 
                 _logger.LogInformation(
@@ -306,14 +323,14 @@ public class WebhookDeliveryService : IWebhookDeliveryService
             {
                 // Recreate client and request for retry
                 using var cts = new CancellationTokenSource(endpoint.Timeout);
-                var client = _httpClientFactory.CreateClient("webhook");
+                var client = _httpClientFactory.CreateClient(HttpClientName);
                 var json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = false });
-                var content = new StringContent(json, Encoding.UTF8, "application/json");
+                var content = new StringContent(json, Encoding.UTF8, JsonMediaType);
 
                 if (!string.IsNullOrEmpty(endpoint.Secret))
                 {
                     var signedJson = CryptographyUtility.GenerateHmacSha256(json, endpoint.Secret);
-                    content.Headers.Add("X-Signature", signedJson);
+                    content.Headers.Add(SignatureHeaderName, signedJson);
                 }
 
                 _logger.LogInformation(
@@ -347,7 +364,7 @@ public class WebhookDeliveryService : IWebhookDeliveryService
 
                     return result;
                 }
-                else if ((int)retryResponse.StatusCode >= 500 && retryCount < endpoint.MaxRetries)
+                else if ((int)retryResponse.StatusCode >= ServerErrorStatusCode && retryCount < endpoint.MaxRetries)
                 {
                     lastError = $"HTTP {(int)retryResponse.StatusCode}: {await retryResponse.Content.ReadAsStringAsync()}";
                     errorContent = lastError;
@@ -399,10 +416,10 @@ public class WebhookDeliveryService : IWebhookDeliveryService
             endpointUrl,
             url => new CircuitBreaker(
                 endpointUrl,
-                failureThreshold: 50,
-                samplingPeriod: TimeSpan.FromSeconds(60),
-                minimumThroughput: 10,
-                durationOfOpenState: TimeSpan.FromSeconds(30),
+                failureThreshold: CircuitBreakerFailureThresholdPercent,
+                samplingPeriod: CircuitBreakerSamplingPeriod,
+                minimumThroughput: CircuitBreakerMinimumThroughput,
+                durationOfOpenState: CircuitBreakerOpenDuration,
                 logger: _logger)
         );
     }
@@ -556,6 +573,8 @@ public class WebhookDeliveryService : IWebhookDeliveryService
 /// </summary>
 public static class WebhookDeliveryServiceExtensions
 {
+    private const string HttpClientName = "webhook";
+
     /// <summary>
     /// Add webhook delivery service with default configuration
     /// </summary>
@@ -563,7 +582,7 @@ public static class WebhookDeliveryServiceExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        services.AddHttpClient("webhook");
+        services.AddHttpClient(HttpClientName);
         services.AddSingleton<IWebhookDeliveryService, WebhookDeliveryService>();
 
         return services;
@@ -579,7 +598,7 @@ public static class WebhookDeliveryServiceExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configure);
 
-        services.AddHttpClient("webhook");
+        services.AddHttpClient(HttpClientName);
         services.AddSingleton<IWebhookDeliveryService, WebhookDeliveryService>();
 
         // Apply default options
@@ -595,20 +614,24 @@ public static class WebhookDeliveryServiceExtensions
 /// </summary>
 public class WebhookDeliveryOptions
 {
+    private const int DefaultMaximumRetryCount = 3;
+    private const int DefaultRetryBaseDelayMilliseconds = 1000;
+    private static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(10);
+
     /// <summary>
     /// Default timeout for webhook requests
     /// </summary>
-    public TimeSpan DefaultTimeout { get; set; } = TimeSpan.FromSeconds(10);
+    public TimeSpan DefaultTimeout { get; set; } = DefaultRequestTimeout;
 
     /// <summary>
     /// Default maximum number of retries
     /// </summary>
-    public int DefaultMaxRetries { get; set; } = 3;
+    public int DefaultMaxRetries { get; set; } = DefaultMaximumRetryCount;
 
     /// <summary>
     /// Default base delay between retries in milliseconds
     /// </summary>
-    public int DefaultBaseDelayMilliseconds { get; set; } = 1000;
+    public int DefaultBaseDelayMilliseconds { get; set; } = DefaultRetryBaseDelayMilliseconds;
 
     /// <summary>
     /// Whether to respect Retry-After header by default
