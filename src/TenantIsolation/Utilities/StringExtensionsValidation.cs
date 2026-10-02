@@ -58,12 +58,12 @@ public static class StringExtensionsValidation
             problems.Add("IsValidEmail() failed basic valid email test");
         }
 
-        if (!"".IsValidEmail())
+        if ("".IsValidEmail())
         {
             problems.Add("IsValidEmail() should return false for empty string");
         }
 
-        if (!" ".IsValidEmail())
+        if (" ".IsValidEmail())
         {
             problems.Add("IsValidEmail() should return false for whitespace-only string");
         }
@@ -94,12 +94,12 @@ public static class StringExtensionsValidation
             problems.Add("IsValidUrl() should accept http://localhost URLs");
         }
 
-        if (!"".IsValidUrl())
+        if ("".IsValidUrl())
         {
             problems.Add("IsValidUrl() should return false for empty string");
         }
 
-        if (!" ".IsValidUrl())
+        if (" ".IsValidUrl())
         {
             problems.Add("IsValidUrl() should return false for whitespace-only string");
         }

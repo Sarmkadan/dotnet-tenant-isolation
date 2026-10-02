@@ -139,6 +139,6 @@ public sealed class QuotaCheckResult
         QuotaLimit = limit,
         MetricKey = metricKey,
         UsagePercentage = 100.0,
-        ViolationMessage = $"Quota limit of {limit:N0} has been reached for metric '{metricKey}' (current: {current:N0})"
+        ViolationMessage = $"Quota limit of {limit} has been reached for metric '{metricKey}' (current: {current})"
     };
 }

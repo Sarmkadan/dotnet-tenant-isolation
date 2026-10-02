@@ -127,7 +127,7 @@ namespace dotnet_tenant_isolation.Tests
 
         [Theory]
         [InlineData(null, true, "Active")]
-        [InlineData("2025-01-01", true, "Pending")]
+        [InlineData("2099-01-01", true, "Pending")]
         [InlineData(null, false, "Disabled")]
         [InlineData("2020-01-01", true, "Deprecated")]
         [InlineData(null, true, "Beta (30%)", 30)]

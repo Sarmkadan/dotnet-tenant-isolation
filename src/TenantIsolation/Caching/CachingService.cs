@@ -69,7 +69,6 @@ public class CachingService : ICachingService
     /// </summary>
     public async Task<T?> GetOrFetchAsync<T>(string key, Func<Task<T>> fetchFunc, TimeSpan? expiration = null)
     {
-        ArgumentException.ThrowIfNullOrEmpty(key);
         ArgumentNullException.ThrowIfNull(fetchFunc);
 
         if (string.IsNullOrWhiteSpace(key))
@@ -110,7 +109,6 @@ public class CachingService : ICachingService
 
     public ValueTask<T?> GetAsync<T>(string key)
     {
-        ArgumentException.ThrowIfNullOrEmpty(key);
 
         if (string.IsNullOrWhiteSpace(key))
             return ValueTask.FromResult<T?>(default);
@@ -120,7 +118,6 @@ public class CachingService : ICachingService
 
     public ValueTask SetAsync<T>(string key, T value, TimeSpan? expiration = null)
     {
-        ArgumentException.ThrowIfNullOrEmpty(key);
 
         if (string.IsNullOrWhiteSpace(key))
             return ValueTask.CompletedTask;
@@ -133,7 +130,6 @@ public class CachingService : ICachingService
 
     public ValueTask RemoveAsync(string key)
     {
-        ArgumentException.ThrowIfNullOrEmpty(key);
 
         if (string.IsNullOrWhiteSpace(key))
             return ValueTask.CompletedTask;
@@ -205,7 +201,6 @@ public class TenantAwareCachingService : ICachingService
 
     public Task<T?> GetOrFetchAsync<T>(string key, Func<Task<T>> fetchFunc, TimeSpan? expiration = null)
     {
-        ArgumentException.ThrowIfNullOrEmpty(key);
         ArgumentNullException.ThrowIfNull(fetchFunc);
 
         return _innerService.GetOrFetchAsync(GetTenantAwareKey(key), fetchFunc, expiration);
@@ -213,21 +208,18 @@ public class TenantAwareCachingService : ICachingService
 
     public ValueTask<T?> GetAsync<T>(string key)
     {
-        ArgumentException.ThrowIfNullOrEmpty(key);
 
         return _innerService.GetAsync<T>(GetTenantAwareKey(key));
     }
 
     public ValueTask SetAsync<T>(string key, T value, TimeSpan? expiration = null)
     {
-        ArgumentException.ThrowIfNullOrEmpty(key);
 
         return _innerService.SetAsync(GetTenantAwareKey(key), value, expiration);
     }
 
     public ValueTask RemoveAsync(string key)
     {
-        ArgumentException.ThrowIfNullOrEmpty(key);
 
         return _innerService.RemoveAsync(GetTenantAwareKey(key));
     }

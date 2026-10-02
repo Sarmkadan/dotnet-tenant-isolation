@@ -703,7 +703,7 @@ public class TenantEventValidationTests
     {
         // Arrange
         var policyChangedEvent = new DataIsolationPolicyChangedEvent();
-        var invalidPolicyJson = "{\"Id\":\"00000000-0000-0000-0000-000000000000\",\"TenantId\":\"00000000-0000-0000-0000-000000000000\",\"EntityType\":\"\"}"; // Empty EntityType should fail validation
+        var invalidPolicyJson = "{\"Id\":\"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\",\"TenantId\":\"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\",\"EntityType\":\"\"}"; // Empty EntityType should fail validation
 
         // Act & Assert
         var exception = Assert.Throws<ArgumentException>(() => policyChangedEvent.NewPolicy = invalidPolicyJson);
@@ -735,7 +735,7 @@ public class TenantEventValidationTests
     {
         // Arrange
         var policyChangedEvent = new DataIsolationPolicyChangedEvent();
-        var validPolicyJson = "{\"Id\":\"00000000-0000-0000-0000-000000000000\",\"TenantId\":\"00000000-0000-0000-0000-000000000000\",\"EntityType\":\"Order\",\"PolicyType\":0,\"Priority\":100,\"CreatedAt\":\"2024-01-01T00:00:00Z\",\"UpdatedAt\":\"2024-01-01T00:00:00Z\"}";
+        var validPolicyJson = "{\"Id\":\"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\",\"TenantId\":\"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\",\"EntityType\":\"Order\",\"PolicyType\":0,\"Priority\":100,\"CreatedAt\":\"2024-01-01T00:00:00Z\",\"UpdatedAt\":\"2024-01-01T00:00:00Z\"}";
 
         // Act
         policyChangedEvent.OldPolicy = validPolicyJson;

@@ -54,7 +54,7 @@ public class EventPublisher : IEventPublisher
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="@event"/> is null.</exception>
     public async Task PublishAsync<TEvent>(TEvent @event) where TEvent : TenantEvent
     {
-        ArgumentNullException.ThrowIfNull(@event);
+        ArgumentNullException.ThrowIfNull(@event, "event");
 
         try
         {

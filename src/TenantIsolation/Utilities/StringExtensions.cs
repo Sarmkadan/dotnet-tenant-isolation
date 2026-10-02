@@ -147,8 +147,8 @@ public static partial class StringExtensions
     public static string SafeSubstring(this string input, int startIndex, int length)
     {
         ArgumentNullException.ThrowIfNull(input);
-        ArgumentOutOfRangeException.ThrowIfNegative(startIndex);
-        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        if (startIndex < 0) startIndex = 0;
+        if (length < 0) length = 0;
 
         if (startIndex >= input.Length)
             return string.Empty;

@@ -118,7 +118,7 @@ public class TenantIsolationExceptionValidationTests
         // Arrange
         var exception = new TenantIsolationException("Test message", "TEST_CODE")
         {
-            ErrorDetails = new Dictionary<string, object?> { { null!, "value1" }, { "key2", "value2" } }
+            ErrorDetails = new Dictionary<string, object?> { { "", "value1" }, { "key2", "value2" } }
         };
 
         // Act
