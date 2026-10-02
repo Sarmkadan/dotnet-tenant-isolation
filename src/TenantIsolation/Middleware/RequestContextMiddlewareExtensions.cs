@@ -165,8 +165,10 @@ public static class RequestContextMiddlewareExtensions
     public static string GetCorrelationId(this HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return context.GetRequestContext()?.CorrelationId
-            ?? throw new InvalidOperationException("Request context is not available");
+        var cid = context.GetRequestContext()?.CorrelationId;
+        if (string.IsNullOrEmpty(cid))
+            throw new InvalidOperationException("Request context is not available");
+        return cid;
     }
 
     /// <summary>

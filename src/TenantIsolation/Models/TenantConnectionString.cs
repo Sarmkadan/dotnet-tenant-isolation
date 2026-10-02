@@ -129,8 +129,9 @@ public class TenantConnectionString
     public string GetTestConnectionString()
     {
         // Return connection string with shorter timeout for testing
-        return ConnectionString.Replace(
-            $"Connection Timeout={ConnectionTimeout}",
+        return System.Text.RegularExpressions.Regex.Replace(
+            ConnectionString,
+            @"Connection Timeout=\d+",
             "Connection Timeout=5");
     }
 

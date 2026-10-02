@@ -82,6 +82,11 @@ public class TenantResolutionService : ITenantResolutionService
         var httpContext = _httpContextAccessor.HttpContext;
         if (httpContext == null)
         {
+            if (_options.DefaultTenantId.HasValue && _options.DefaultTenantId != Guid.Empty)
+            {
+                var dt = await _dynamicTenantStore.GetTenantByIdAsync(_options.DefaultTenantId.Value);
+                if (dt != null) return new TenantResolutionResult(dt, TenantResolutionStrategy.Default);
+            }
             _logger.LogError("HTTP context not available");
             throw new TenantNotResolvedException("HTTP context not available");
         }
@@ -149,6 +154,7 @@ public class TenantResolutionService : ITenantResolutionService
                 if (tenant.Status != TenantStatus.Active)
                 {
                     _logger.LogWarning("Tenant {TenantId} is not active (status: {Status})", tenant.Id, tenant.Status);
+                    throw new TenantNotActiveException(tenant.Id, $"Tenant is {tenant.Status}");
                 }
 
                 // Cache in context for subsequent access within the same request
