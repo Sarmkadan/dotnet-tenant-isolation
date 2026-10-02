@@ -735,7 +735,7 @@ public class TenantEventValidationTests
     {
         // Arrange
         var policyChangedEvent = new DataIsolationPolicyChangedEvent();
-        var validPolicyJson = "{\"Id\":\"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\",\"TenantId\":\"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\",\"EntityType\":\"Order\",\"PolicyType\":0,\"Priority\":100,\"CreatedAt\":\"2024-01-01T00:00:00Z\",\"UpdatedAt\":\"2024-01-01T00:00:00Z\"}";
+        var validPolicyJson = "{\"Id\":\"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\",\"TenantId\":\"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\",\"EntityType\":\"Order\",\"PolicyType\":1,\"Priority\":100,\"CreatedAt\":\"2024-01-01T00:00:00Z\",\"UpdatedAt\":\"2024-01-01T00:00:00Z\"}";
 
         // Act
         policyChangedEvent.OldPolicy = validPolicyJson;
