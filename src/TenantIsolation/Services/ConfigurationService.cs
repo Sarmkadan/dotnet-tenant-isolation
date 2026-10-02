@@ -41,7 +41,7 @@ public class ConfigurationService
         string valueType = "string",
         bool isEncrypted = false)
     {
-        ArgumentException.ThrowIfNullOrEmpty(key);
+        if (string.IsNullOrWhiteSpace(key)) throw new TenantConfigurationException("Configuration key cannot be null or empty");
         ArgumentNullException.ThrowIfNull(value);
         ArgumentNullException.ThrowIfNull(valueType);
 
@@ -90,7 +90,7 @@ public class ConfigurationService
     /// </summary>
     public async Task<TenantConfiguration?> GetConfigurationAsync(Guid tenantId, string key)
     {
-        ArgumentException.ThrowIfNullOrEmpty(key);
+        if (string.IsNullOrWhiteSpace(key)) throw new TenantConfigurationException("Configuration key cannot be null or empty");
         var cacheKey = $"config_{tenantId}_{key}";
 
         if (_cache.TryGetValue(cacheKey, out TenantConfiguration? cached))
@@ -110,7 +110,7 @@ public class ConfigurationService
     /// </summary>
     public async Task<T?> GetConfigurationAsync<T>(Guid tenantId, string key)
     {
-        ArgumentException.ThrowIfNullOrEmpty(key);
+        if (string.IsNullOrWhiteSpace(key)) throw new TenantConfigurationException("Configuration key cannot be null or empty");
         var config = await GetConfigurationAsync(tenantId, key);
         if (config == null)
             return default;
@@ -131,7 +131,7 @@ public class ConfigurationService
     /// </summary>
     public async Task<T> GetConfigurationAsync<T>(Guid tenantId, string key, T defaultValue)
     {
-        ArgumentException.ThrowIfNullOrEmpty(key);
+        if (string.IsNullOrWhiteSpace(key)) throw new TenantConfigurationException("Configuration key cannot be null or empty");
         var config = await GetConfigurationAsync(tenantId, key);
         if (config == null)
             return defaultValue;
@@ -151,7 +151,7 @@ public class ConfigurationService
     /// </summary>
     public async Task<bool> DeleteConfigurationAsync(Guid tenantId, string key)
     {
-        ArgumentException.ThrowIfNullOrEmpty(key);
+        if (string.IsNullOrWhiteSpace(key)) throw new TenantConfigurationException("Configuration key cannot be null or empty");
         var config = await _context.TenantConfigurations
             .FirstOrDefaultAsync(c => c.TenantId == tenantId && c.Key == key);
 
@@ -192,7 +192,7 @@ public class ConfigurationService
     /// </summary>
     public async Task<bool> HasConfigurationAsync(Guid tenantId, string key)
     {
-        ArgumentException.ThrowIfNullOrEmpty(key);
+        if (string.IsNullOrWhiteSpace(key)) throw new TenantConfigurationException("Configuration key cannot be null or empty");
         return await _context.TenantConfigurations
             .AnyAsync(c => c.TenantId == tenantId && c.Key == key);
     }

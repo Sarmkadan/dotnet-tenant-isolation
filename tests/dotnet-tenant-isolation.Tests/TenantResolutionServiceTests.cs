@@ -60,7 +60,7 @@ public class TenantResolutionServiceTests
         _mockOptions = new Mock<IOptions<TenantResolutionOptions>>();
         _mockOptions.Setup(x => x.Value).Returns(new TenantResolutionOptions
         {
-            ResolutionStrategies = new List<TenantResolutionStrategy> { TenantResolutionStrategy.Header },
+            ResolutionStrategies = new List<TenantResolutionStrategy> { TenantResolutionStrategy.Header, TenantResolutionStrategy.Claims, TenantResolutionStrategy.Route, TenantResolutionStrategy.Subdomain, TenantResolutionStrategy.Default },
             ThrowOnResolutionFailure = false
         });
 
@@ -661,7 +661,7 @@ public class TenantResolutionServiceTests
         // Update options to use Header strategy with ThrowOnResolutionFailure=true
         _mockOptions.Setup(x => x.Value).Returns(new TenantResolutionOptions
         {
-            ResolutionStrategies = new List<TenantResolutionStrategy> { TenantResolutionStrategy.Header },
+            ResolutionStrategies = new List<TenantResolutionStrategy> { TenantResolutionStrategy.Header, TenantResolutionStrategy.Claims, TenantResolutionStrategy.Route, TenantResolutionStrategy.Subdomain, TenantResolutionStrategy.Default },
             ThrowOnResolutionFailure = true
         });
 
@@ -694,7 +694,7 @@ public class TenantResolutionServiceTests
         // Update options to use Header strategy with ThrowOnResolutionFailure=true
         _mockOptions.Setup(x => x.Value).Returns(new TenantResolutionOptions
         {
-            ResolutionStrategies = new List<TenantResolutionStrategy> { TenantResolutionStrategy.Header },
+            ResolutionStrategies = new List<TenantResolutionStrategy> { TenantResolutionStrategy.Header, TenantResolutionStrategy.Claims, TenantResolutionStrategy.Route, TenantResolutionStrategy.Subdomain, TenantResolutionStrategy.Default },
             ThrowOnResolutionFailure = true
         });
 

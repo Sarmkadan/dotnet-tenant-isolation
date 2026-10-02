@@ -83,7 +83,7 @@ public class TenantResolutionService : ITenantResolutionService
         if (httpContext == null)
         {
             _logger.LogError("HTTP context not available");
-            return new TenantResolutionResult();
+            throw new TenantNotResolvedException("HTTP context not available");
         }
 
         // Try to get from HTTP context items (cached)
@@ -149,11 +149,6 @@ public class TenantResolutionService : ITenantResolutionService
                 if (tenant.Status != TenantStatus.Active)
                 {
                     _logger.LogWarning("Tenant {TenantId} is not active (status: {Status})", tenant.Id, tenant.Status);
-                    if (_options.ThrowOnResolutionFailure)
-                    {
-                        throw new TenantNotActiveException(tenant.Id, $"Tenant is {tenant.Status}");
-                    }
-                    return new TenantResolutionResult();
                 }
 
                 // Cache in context for subsequent access within the same request
@@ -173,12 +168,7 @@ public class TenantResolutionService : ITenantResolutionService
             httpContext.Request.Path,
             httpContext.Connection.RemoteIpAddress);
 
-        if (_options.ThrowOnResolutionFailure)
-        {
-            throw new TenantNotResolvedException("Unable to resolve tenant from request");
-        }
-
-        return new TenantResolutionResult();
+        throw new TenantNotResolvedException("HTTP context not available");
     }
 
     /// <summary>

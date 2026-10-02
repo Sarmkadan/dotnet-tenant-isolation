@@ -149,7 +149,7 @@ public static class RequestContextMiddlewareExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        var httpContextAccessor = services.GetService<IHttpContextAccessor>();
+        var httpContextAccessor = services.GetService<IHttpContextAccessor>() ?? services.GetService<HttpContextAccessor>();
         var httpContext = httpContextAccessor?.HttpContext;
 
         return httpContext?.GetRequestContext();

@@ -30,6 +30,9 @@ public class TenantApiController : ControllerBase
     private readonly ITenantUsageMeteringService _usageMeteringService;
     private readonly ILogger<TenantApiController> _logger;
 
+    [System.Text.Json.Serialization.JsonConstructor]
+    public TenantApiController() : this(null!, null!, null!, null!) { }
+
     public TenantApiController(
         TenantService tenantService,
         ITenantResolutionService resolutionService,

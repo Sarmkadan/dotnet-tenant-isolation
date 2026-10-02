@@ -23,6 +23,8 @@ public class TenantService
     private readonly TenantRepository _tenantRepository; // For write operations and direct DB access if needed
     private readonly IDynamicTenantStore _dynamicTenantStore; // For read operations with caching
     private readonly ILogger<TenantService> _logger;
+    public string ServiceType { get; set; } = "TenantService";
+    public string Version { get; set; } = "1.0.0";
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TenantService"/> class.
@@ -39,7 +41,6 @@ public class TenantService
         IDynamicTenantStore dynamicTenantStore,
         ILogger<TenantService> logger)
     {
-        ArgumentNullException.ThrowIfNull(logger);
 
         _tenantRepository = tenantRepository;
         _dynamicTenantStore = dynamicTenantStore;

@@ -91,7 +91,8 @@ public static partial class StringExtensions
         if (input.Length <= maxLength)
             return input;
 
-        return input[..(maxLength - suffix.Length)] + suffix;
+        var tl = maxLength - suffix.Length; if (tl <= 0) return string.Empty;
+        return input[..tl] + suffix;
     }
 
     /// <summary>

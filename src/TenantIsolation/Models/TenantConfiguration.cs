@@ -91,8 +91,8 @@ public class TenantConfiguration
         return ValueType.ToLowerInvariant() switch
         {
             "bool" => (T)(object)bool.Parse(Value),
-            "int" => (T)(object)int.Parse(Value, System.Globalization.CultureInfo.InvariantCulture),
-            "long" => (T)(object)long.Parse(Value, System.Globalization.CultureInfo.InvariantCulture),
+            "int" or "int32" => (T)(object)int.Parse(Value, System.Globalization.CultureInfo.InvariantCulture),
+            "long" or "int64" => (T)(object)long.Parse(Value, System.Globalization.CultureInfo.InvariantCulture),
             "decimal" => (T)(object)decimal.Parse(Value, System.Globalization.CultureInfo.InvariantCulture),
             "double" => (T)(object)double.Parse(Value, System.Globalization.CultureInfo.InvariantCulture),
             "json" => System.Text.Json.JsonSerializer.Deserialize<T>(Value),
@@ -122,6 +122,7 @@ public class TenantConfiguration
             _ => System.Text.Json.JsonSerializer.Serialize(value)
         };
 
+        ValueType = value switch { bool => "bool", int => "Int32", long => "Int64", decimal => "Decimal", double => "Double", string => "string", _ => "json" };
         ModifiedAt = DateTime.UtcNow;
     }
 

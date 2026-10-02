@@ -83,8 +83,8 @@ namespace dotnet_tenant_isolation.Tests
             };
 
             _formatterMock
-                .Setup(f => f.Error(It.IsAny<string>()))
-                .Returns((string? m) => null);
+                .Setup(f => f.Error(It.IsAny<string>(), It.IsAny<Dictionary<string, string[]>>()))
+                .Returns((string m, Dictionary<string, string[]>? e) => null!);
 
             // Act
             var result = await _controller.RegisterWebhook(request);
@@ -105,8 +105,8 @@ namespace dotnet_tenant_isolation.Tests
                 .ReturnsAsync(subscription);
 
             _formatterMock
-                .Setup(f => f.Success(It.IsAny<WebhookSubscription>()))
-                .Returns((WebhookSubscription s) => null);
+                .Setup(f => f.Success(It.IsAny<WebhookSubscription>(), It.IsAny<string>()))
+                .Returns((WebhookSubscription s, string? m) => null!);
 
             // Act
             var result = await _controller.GetWebhook(id);
@@ -126,8 +126,8 @@ namespace dotnet_tenant_isolation.Tests
                 .ReturnsAsync((WebhookSubscription?)null);
 
             _formatterMock
-                .Setup(f => f.Error(It.IsAny<string>()))
-                .Returns((string? m) => null);
+                .Setup(f => f.Error(It.IsAny<string>(), It.IsAny<Dictionary<string, string[]>>()))
+                .Returns((string m, Dictionary<string, string[]>? e) => null!);
 
             // Act
             var result = await _controller.GetWebhook(id);
@@ -170,8 +170,8 @@ namespace dotnet_tenant_isolation.Tests
             var tenantId = "invalid-guid";
 
             _formatterMock
-                .Setup(f => f.Error(It.IsAny<string>()))
-                .Returns((string? m) => null);
+                .Setup(f => f.Error(It.IsAny<string>(), It.IsAny<Dictionary<string, string[]>>()))
+                .Returns((string m, Dictionary<string, string[]>? e) => null!);
 
             // Act
             var result = await _controller.GetTenantWebhooks(tenantId, null);
@@ -212,8 +212,8 @@ namespace dotnet_tenant_isolation.Tests
                 .ReturnsAsync(false);
 
             _formatterMock
-                .Setup(f => f.Error(It.IsAny<string>()))
-                .Returns((string? m) => null);
+                .Setup(f => f.Error(It.IsAny<string>(), It.IsAny<Dictionary<string, string[]>>()))
+                .Returns((string m, Dictionary<string, string[]>? e) => null!);
 
             // Act
             var result = await _controller.DeleteWebhook(id);

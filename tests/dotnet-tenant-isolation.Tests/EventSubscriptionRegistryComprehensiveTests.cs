@@ -148,9 +148,9 @@ public class EventSubscriptionRegistryComprehensiveTests
         var handler3 = new Func<TestEvent, Task>(_ => Task.CompletedTask);
 
         // Subscribe handlers with different tenant IDs
-        using (registry.Subscribe(handler1, "Handler1")) { }
-        using (registry.Subscribe(handler2, "Handler2")) { }
-        using (registry.Subscribe(handler3, "Handler3")) { }
+        var token1 = registry.Subscribe(handler1, "Handler1");
+        var token2 = registry.Subscribe(handler2, "Handler2");
+        var token3 = registry.Subscribe(handler3, "Handler3");
 
         // Act - get handlers for specific tenant
         var handlersForTenant1 = registry.GetHandlers<TestEvent>(tenantId1).ToList();
@@ -174,8 +174,8 @@ public class EventSubscriptionRegistryComprehensiveTests
         var handler2 = new Func<TestEvent, Task>(_ => Task.CompletedTask);
 
         // Subscribe handlers
-        using (registry.Subscribe(handler1, "Handler1")) { }
-        using (registry.Subscribe(handler2, "Handler2")) { }
+        var token1 = registry.Subscribe(handler1, "Handler1");
+        var token2 = registry.Subscribe(handler2, "Handler2");
 
         // Act - get all handlers for specific tenant
         var handlers = registry.GetAllHandlers(tenantId).ToList();

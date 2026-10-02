@@ -278,6 +278,7 @@ public class EventSubscriptionRegistry : IEventSubscriptionRegistry
             EventType = eventType.Name,
             HandlerName = handlerName ?? handler.Method.Name,
             HandlerSignature = "Func",
+            Handler = handler,
             RegisteredAt = DateTime.UtcNow,
             TenantId = handler.Target switch
             {
@@ -316,8 +317,8 @@ public class EventSubscriptionRegistry : IEventSubscriptionRegistry
             EventType = eventType.Name,
             HandlerName = handlerName ?? handler.Method.Name,
             HandlerSignature = "Action",
-            RegisteredAt = DateTime.UtcNow,
             Handler = handler,
+            RegisteredAt = DateTime.UtcNow,
             TenantId = handler.Target switch
             {
                 TenantEventHandler<TEvent> tenantHandler => tenantHandler.TenantId,

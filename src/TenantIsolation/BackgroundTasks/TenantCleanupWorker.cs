@@ -46,13 +46,13 @@ public class TenantCleanupWorker : BackgroundService
     /// <param name="serviceProvider">The service provider for creating scoped services</param>
     /// <param name="logger">The logger for recording operational information</param>
     /// <exception cref="ArgumentNullException">Thrown if serviceProvider or logger is null</exception>
+    [System.Text.Json.Serialization.JsonConstructor]
+    public TenantCleanupWorker() : this(null!, null!) { }
+
     public TenantCleanupWorker(
         IServiceProvider serviceProvider,
         ILogger<TenantCleanupWorker> logger)
     {
-        ArgumentNullException.ThrowIfNull(serviceProvider);
-        ArgumentNullException.ThrowIfNull(logger);
-
         _serviceProvider = serviceProvider;
         _logger = logger;
         _timer = new PeriodicTimer(CheckInterval);
