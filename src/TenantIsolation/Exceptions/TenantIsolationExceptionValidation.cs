@@ -88,7 +88,7 @@ public static class TenantIsolationExceptionValidation
         var errors = new List<string>();
 
         // Base validation
-        errors.AddRange(value.Validate());
+        errors.AddRange(((TenantIsolationException)value).Validate());
 
         return errors.AsReadOnly();
     }
@@ -135,7 +135,7 @@ public static class TenantIsolationExceptionValidation
         var errors = new List<string>();
 
         // Base validation
-        errors.AddRange(value.Validate());
+        errors.AddRange(((TenantIsolationException)value).Validate());
 
         // Validate TenantId
         if (value.TenantId == Guid.Empty)
@@ -188,7 +188,7 @@ public static class TenantIsolationExceptionValidation
         var errors = new List<string>();
 
         // Base validation
-        errors.AddRange(value.Validate());
+        errors.AddRange(((TenantIsolationException)value).Validate());
 
         return errors.AsReadOnly();
     }
@@ -235,7 +235,7 @@ public static class TenantIsolationExceptionValidation
         var errors = new List<string>();
 
         // Base validation
-        errors.AddRange(value.Validate());
+        errors.AddRange(((TenantIsolationException)value).Validate());
 
         // Validate TenantId
         if (value.TenantId == Guid.Empty)
@@ -294,7 +294,7 @@ public static class TenantIsolationExceptionValidation
         var errors = new List<string>();
 
         // Base validation
-        errors.AddRange(value.Validate());
+        errors.AddRange(((TenantIsolationException)value).Validate());
 
         return errors.AsReadOnly();
     }

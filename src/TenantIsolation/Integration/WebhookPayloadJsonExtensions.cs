@@ -60,7 +60,7 @@ public static class WebhookPayloadJsonExtensions
     /// <exception cref="ArgumentException">Thrown when <paramref name="json"/> is <see langword="null"/> or empty.</exception>
     public static WebhookPayload? FromJson(string json)
     {
-        ArgumentException.ThrowIfNullOrEmpty(json);
+        if (string.IsNullOrEmpty(json)) throw new ArgumentException("Value cannot be null or empty.", nameof(json));
 
         try
         {
@@ -81,7 +81,7 @@ public static class WebhookPayloadJsonExtensions
     /// <exception cref="ArgumentException">Thrown when <paramref name="json"/> is <see langword="null"/> or empty.</exception>
     public static bool TryFromJson(string json, out WebhookPayload? value)
     {
-        ArgumentException.ThrowIfNullOrEmpty(json);
+        if (string.IsNullOrEmpty(json)) throw new ArgumentException("Value cannot be null or empty.", nameof(json));
 
         try
         {

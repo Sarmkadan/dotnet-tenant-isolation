@@ -180,6 +180,8 @@ public class EventHandlerInfo
     /// Handler method signature hash for matching
     /// </summary>
     public string HandlerSignature { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal Delegate? Handler { get; set; }
 }
 
 /// <summary>
@@ -295,10 +297,7 @@ public class EventSubscriptionRegistry : IEventSubscriptionRegistry
                 "This limit prevents unbounded fan-out DoS attacks.");
         }
 
-    // Use direct assignment for thread-safe update
-    _handlers[eventType] = _handlers.TryGetValue(eventType, out var existingList)
-        ? existingList.Add(handlerInfo)
-        : ImmutableList.Create(handlerInfo);
+    _handlers.AddOrUpdate(eventType, _ => ImmutableList.Create(handlerInfo), (_, list) => list.Add(handlerInfo));
 
         return new SubscriptionToken(this, eventType, handler);
     }
@@ -306,10 +305,6 @@ public class EventSubscriptionRegistry : IEventSubscriptionRegistry
     /// <summary>
     /// Register event handler and return a subscription token for automatic cleanup
     /// </summary>
-    /// <param name="handler">Event handler to register</param>
-    /// <param name="handlerName">Optional name for the handler</param>
-    /// <returns>Subscription token that automatically unsubscribes when disposed</returns>
-    /// <exception cref="InvalidOperationException">Thrown when the maximum number of handlers per event type has been reached</exception>
     public IDisposable Subscribe<TEvent>(Action<TEvent> handler, string? handlerName = null)
         where TEvent : TenantEvent
     {
@@ -322,15 +317,14 @@ public class EventSubscriptionRegistry : IEventSubscriptionRegistry
             HandlerName = handlerName ?? handler.Method.Name,
             HandlerSignature = "Action",
             RegisteredAt = DateTime.UtcNow,
+            Handler = handler,
             TenantId = handler.Target switch
             {
-                // Extract tenant ID from handler's target if it's a tenant-scoped handler
                 TenantEventHandler<TEvent> tenantHandler => tenantHandler.TenantId,
                 _ => Guid.Empty
             }
         };
 
-        // Check if we've reached the maximum number of handlers per event type
         var currentHandlers = _handlers.GetOrAdd(eventType, static _ => ImmutableList<EventHandlerInfo>.Empty);
         if (currentHandlers.Count >= MaxHandlersPerEventType)
         {
@@ -340,10 +334,7 @@ public class EventSubscriptionRegistry : IEventSubscriptionRegistry
                 "This limit prevents unbounded fan-out DoS attacks.");
         }
 
-    // Use direct assignment for thread-safe update
-    _handlers[eventType] = _handlers.TryGetValue(eventType, out var existingList)
-        ? existingList.Add(handlerInfo)
-        : ImmutableList.Create(handlerInfo);
+    _handlers.AddOrUpdate(eventType, _ => ImmutableList.Create(handlerInfo), (_, list) => list.Add(handlerInfo));
 
         return new SubscriptionToken(this, eventType, handler);
     }
@@ -374,17 +365,8 @@ public class EventSubscriptionRegistry : IEventSubscriptionRegistry
     internal bool UnsubscribeCore(Type eventType, Delegate handler)
     {
         var oldList = _handlers.GetOrAdd(eventType, static _ => ImmutableList<EventHandlerInfo>.Empty);
-        var handlerName = handler.Method.Name;
-        var handlerSignature = handler switch
-        {
-            Func<TenantEvent, Task> => "Func",
-            Action<TenantEvent> => "Action",
-            _ => "Unknown"
-        };
 
-        var newList = oldList.RemoveAll(h =>
-            string.Equals(h.HandlerName, handlerName, StringComparison.Ordinal) &&
-            string.Equals(h.HandlerSignature, handlerSignature, StringComparison.Ordinal));
+        var newList = oldList.RemoveAll(h => ReferenceEquals(h.Handler, handler));
 
         if (newList.Count == oldList.Count)
         {

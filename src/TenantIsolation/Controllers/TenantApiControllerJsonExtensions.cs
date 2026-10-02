@@ -51,7 +51,7 @@ public static class TenantApiControllerJsonExtensions
     /// <exception cref="ArgumentException">Thrown when <paramref name="json"/> is null or empty.</exception>
     public static TenantApiController? FromJson(string json)
     {
-        ArgumentException.ThrowIfNullOrEmpty(json);
+        if (string.IsNullOrEmpty(json)) throw new ArgumentException("Value cannot be null or empty.", nameof(json));
 
         try
         {
@@ -72,7 +72,7 @@ public static class TenantApiControllerJsonExtensions
     /// <exception cref="ArgumentException">Thrown when <paramref name="json"/> is null or empty.</exception>
     public static bool TryFromJson(string json, out TenantApiController? value)
     {
-        ArgumentException.ThrowIfNullOrEmpty(json);
+        if (string.IsNullOrEmpty(json)) throw new ArgumentException("Value cannot be null or empty.", nameof(json));
 
         try
         {

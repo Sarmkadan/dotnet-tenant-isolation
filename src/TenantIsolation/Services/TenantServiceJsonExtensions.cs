@@ -50,7 +50,7 @@ public static class TenantServiceJsonExtensions
     /// <exception cref="JsonException">Thrown when the JSON is invalid or cannot be deserialized.</exception>
     public static TenantService? FromJson(string json)
     {
-        ArgumentException.ThrowIfNullOrEmpty(json);
+        if (string.IsNullOrWhiteSpace(json)) throw new ArgumentException("Value cannot be null or whitespace.", nameof(json));
 
         return JsonSerializer.Deserialize<TenantService>(json, _jsonOptions);
     }
@@ -65,7 +65,7 @@ public static class TenantServiceJsonExtensions
     /// <exception cref="ArgumentException">Thrown when <paramref name="json"/> is empty.</exception>
     public static bool TryFromJson(string json, out TenantService? value)
     {
-        ArgumentException.ThrowIfNullOrEmpty(json);
+        ArgumentNullException.ThrowIfNull(json); if (string.IsNullOrWhiteSpace(json)) { value = null; return false; }
 
         try
         {
