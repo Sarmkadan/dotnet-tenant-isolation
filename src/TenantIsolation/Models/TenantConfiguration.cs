@@ -84,8 +84,14 @@ public class TenantConfiguration
     public virtual Tenant? Tenant { get; set; }
 
     /// <summary>
-    /// Parse configuration value to specified type
+    /// Parses <see cref="Value"/> into the requested type.
+    /// Primitive parsing is driven by <see cref="ValueType"/>; any other type is cast
+    /// from the raw string, and "json" values are deserialized with System.Text.Json.
     /// </summary>
+    /// <typeparam name="T">The target type to convert the value to.</typeparam>
+    /// <returns>The parsed value, or the deserialized result for "json" values.</returns>
+    /// <exception cref="FormatException">Thrown when <see cref="Value"/> cannot be parsed as a number or boolean.</exception>
+    /// <exception cref="InvalidCastException">Thrown when the raw string cannot be cast to <typeparamref name="T"/>.</exception>
     public T? GetValueAs<T>()
     {
         return ValueType.ToLowerInvariant() switch
@@ -101,8 +107,12 @@ public class TenantConfiguration
     }
 
     /// <summary>
-    /// Set configuration value from typed object
+    /// Stores a typed object into <see cref="Value"/> and updates <see cref="ValueType"/>.
+    /// A null argument clears <see cref="Value"/> to an empty string. Updates <see cref="ModifiedAt"/>
+    /// except when the value is null.
     /// </summary>
+    /// <typeparam name="T">The type of the value being stored.</typeparam>
+    /// <param name="value">The value to store. Complex types are serialized to JSON.</param>
     public void SetValue<T>(T value)
     {
         if (value == null)
@@ -127,8 +137,11 @@ public class TenantConfiguration
     }
 
     /// <summary>
-    /// Validate configuration against business rules
+    /// Validates this configuration against business rules: non-empty key, a value when
+    /// <see cref="IsRequired"/> is set, and a minimum length for <see cref="IsEncrypted"/> values.
     /// </summary>
+    /// <param name="errorMessage">When validation fails, a description of the first rule violated; otherwise null.</param>
+    /// <returns>True if the configuration passes all rules; otherwise false.</returns>
     public bool IsValid(out string? errorMessage)
     {
         errorMessage = null;
