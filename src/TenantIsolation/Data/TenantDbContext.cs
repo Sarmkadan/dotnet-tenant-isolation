@@ -30,6 +30,7 @@ public class TenantDbContext : DbContext
     public TenantDbContext(DbContextOptions<TenantDbContext> options)
         : base(options)
     {
+        ArgumentNullException.ThrowIfNull(options);
     }
 
     // DbSets for domain models
@@ -44,6 +45,8 @@ public DbSet<TenantUsageRecord> TenantUsageRecords { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        ArgumentNullException.ThrowIfNull(modelBuilder);
+
         base.OnModelCreating(modelBuilder);
 
         // Configure Tenant entity
