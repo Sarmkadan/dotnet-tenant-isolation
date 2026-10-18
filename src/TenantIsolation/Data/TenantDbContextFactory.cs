@@ -86,7 +86,7 @@ public class TenantDbContextFactory : ITenantDbContextFactory<TenantDbContext>
         // for each tenant context switch. The removal of _currentTenantId and the introduction of
         // this factory supports that.
 
-        var context = new TenantDbContext(optionsBuilder.Options);
+        var context = new TenantDbContext(optionsBuilder.Options, tenantId);
         _logger.LogInformation("Successfully created DbContext for TenantId: {TenantId}", tenantId);
         return context;
     }

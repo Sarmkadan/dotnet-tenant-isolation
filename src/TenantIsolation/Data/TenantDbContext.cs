@@ -33,6 +33,23 @@ public class TenantDbContext : DbContext
         ArgumentNullException.ThrowIfNull(options);
     }
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="TenantDbContext"/> class with specified options and tenant identifier.
+    /// </summary>
+    /// <param name="options">The options to be used by the <see cref="DbContext"/>.</param>
+    /// <param name="tenantId">The tenant identifier for which to apply isolation filters.</param>
+    public TenantDbContext(DbContextOptions<TenantDbContext> options, Guid? tenantId = null)
+        : base(options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        TenantId = tenantId;
+    }
+
+    /// <summary>
+    /// Gets the tenant identifier for which isolation filters are applied.
+    /// </summary>
+    public Guid? TenantId { get; }
+
     // DbSets for domain models
     public DbSet<Tenant> Tenants { get; set; }
     public DbSet<TenantConfiguration> TenantConfigurations { get; set; }
@@ -179,10 +196,27 @@ modelBuilder.Entity<TenantUsageRecord>(entity =>
         .OnDelete(DeleteBehavior.Cascade);
 });
 
-        // Configure global query filters for soft deletes
-        modelBuilder.Entity<Tenant>().HasQueryFilter(e => !e.IsDeleted);
-        modelBuilder.Entity<Organization>().HasQueryFilter(e => !e.IsDeleted);
-        modelBuilder.Entity<User>().HasQueryFilter(e => !e.IsDeleted);
+        // Apply tenant isolation filters if TenantId is provided
+        if (TenantId.HasValue)
+        {
+            var tenantIdValue = TenantId.Value;
+
+            // Apply tenant isolation filters for tenant-scoped entities
+            modelBuilder.Entity<Organization>().HasQueryFilter(o => o.TenantId == tenantIdValue && !o.IsDeleted);
+            modelBuilder.Entity<User>().HasQueryFilter(u => u.TenantId == tenantIdValue && !u.IsDeleted);
+            modelBuilder.Entity<TenantConfiguration>().HasQueryFilter(tc => tc.TenantId == tenantIdValue);
+            modelBuilder.Entity<TenantConnectionString>().HasQueryFilter(tcs => tcs.TenantId == tenantIdValue);
+            modelBuilder.Entity<DataIsolationPolicy>().HasQueryFilter(dip => dip.TenantId == tenantIdValue);
+            modelBuilder.Entity<TenantFeature>().HasQueryFilter(tf => tf.TenantId == tenantIdValue);
+            modelBuilder.Entity<TenantUsageRecord>().HasQueryFilter(tur => tur.TenantId == tenantIdValue);
+        }
+        else
+        {
+            // Apply only soft delete filters when no tenant context (for system operations)
+            modelBuilder.Entity<Tenant>().HasQueryFilter(e => !e.IsDeleted);
+            modelBuilder.Entity<Organization>().HasQueryFilter(e => !e.IsDeleted);
+            modelBuilder.Entity<User>().HasQueryFilter(e => !e.IsDeleted);
+        }
 
 
     }
