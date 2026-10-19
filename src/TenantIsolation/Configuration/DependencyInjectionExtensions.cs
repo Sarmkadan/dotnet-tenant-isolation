@@ -97,6 +97,10 @@ public static class DependencyInjectionExtensions
         resolutionOptions.DefaultTenantSlug = null;
         resolutionOptions.ThrowOnResolutionFailure = true;
     });
+
+        // Fail fast at host start (not on the first request) if tenant resolution is misconfigured
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<TenantResolutionOptions>, TenantResolutionOptionsValidator>());
+        services.AddOptions<TenantResolutionOptions>().ValidateOnStart();
         return services;
     }
 

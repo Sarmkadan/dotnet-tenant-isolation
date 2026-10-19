@@ -48,6 +48,12 @@ public class TenantResolutionOptions
     public bool ThrowOnResolutionFailure { get; set; } = true;
 
     /// <summary>
+    /// Name of the request header that carries the tenant identifier for the
+    /// <see cref="TenantResolutionStrategy.Header"/> strategy. Must be non-empty when that strategy is enabled.
+    /// </summary>
+    public string HeaderName { get; set; } = TenantConstants.TenantIdHeader;
+
+    /// <summary>
     /// Validates the configuration options.
     /// </summary>
     /// <exception cref="InvalidOperationException">Thrown if configuration is invalid</exception>

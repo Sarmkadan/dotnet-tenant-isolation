@@ -234,9 +234,9 @@ public class TenantResolutionService : ITenantResolutionService
     /// </summary>
     private async Task<Tenant?> ResolveTenantFromHeaderAsync(HttpContext httpContext)
     {
-        _logger.LogDebug("Attempting to resolve tenant from header using strategies: X-Tenant-Id, X-Tenant-Slug");
+        _logger.LogDebug("Attempting to resolve tenant from header using strategies: {HeaderName}, X-Tenant-Slug", _options.HeaderName);
 
-        if (httpContext.Request.Headers.TryGetValue(TenantConstants.TenantIdHeader, out var tenantIdValue))
+        if (httpContext.Request.Headers.TryGetValue(_options.HeaderName, out var tenantIdValue))
         {
             if (Guid.TryParse(tenantIdValue.ToString(), out var tenantId))
             {
