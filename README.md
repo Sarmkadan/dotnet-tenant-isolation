@@ -6,6 +6,269 @@ A .NET library for implementing multi-tenant data isolation patterns in ASP.NET 
 
 Tenants are resolved once per request (header -> claims -> route -> subdomain), cached in `HttpContext.Items`, and every downstream component - the tenant-aware `DbContext` factory, caching, feature toggles, usage metering - works off that resolved tenant. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full component breakdown, data flow, design decisions and known limitations.
 
+## Getting Started
+
+### Package Installation
+
+Add a reference to the TenantIsolation library in your ASP.NET Core project:
+
+```bash
+dotnet add reference path/to/TenantIsolation.csproj
+```
+
+Or if published as a NuGet package:
+
+```bash
+dotnet add package TenantIsolation
+```
+
+### Service Registration
+
+In your `Program.cs` or `Startup.cs`, register the tenant isolation services:
+
+```csharp
+using TenantIsolation.Configuration;
+using TenantIsolation.Data;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Add services
+builder.Services.AddControllers();
+builder.Services.AddEndpointsApiExplorer();
+
+// Get configuration
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+    ?? "Server=.;Database=TenantIsolation;Trusted_Connection=true;TrustServerCertificate=true;";
+
+// Register tenant isolation framework with SQL Server
+builder.Services.AddTenantIsolationSqlServer(connectionString, options =>
+{
+    options.AutoMigrate = true;
+    options.EnableAuditLogging = true;
+    options.EnableSoftDeleteFilter = true;
+    options.ValidateTenantOnEveryRequest = true;
+});
+
+// Register feature toggle service
+builder.Services.AddTenantFeatureToggle();
+
+// Add logging
+builder.Services.AddLogging(config =>
+{
+    config.ClearProviders();
+    config.AddConsole();
+    if (builder.Environment.IsDevelopment())
+        config.AddDebug();
+});
+
+var app = builder.Build();
+
+// Configure middleware
+if (app.Environment.IsDevelopment())
+{
+}
+
+app.UseHttpsRedirection();
+app.UseRouting();
+
+// Use tenant resolution middleware (resolves tenant once per request)
+app.UseTenantResolution();
+
+app.UseAuthorization();
+app.MapControllers();
+
+// Migrate database on startup
+using (var scope = app.Services.CreateScope())
+{
+    var dbContext = scope.ServiceProvider.GetRequiredService<TenantDbContext>();
+
+    try
+    {
+        if (dbContext.Database.IsSqlServer())
+            await dbContext.Database.MigrateAsync();
+        else if (string.Equals(dbContext.Database.ProviderName, "Microsoft.EntityFrameworkCore.InMemory", StringComparison.Ordinal))
+            await dbContext.Database.EnsureCreatedAsync();
+
+        Console.WriteLine("Database migration completed successfully");
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"Database migration failed: {ex.Message}");
+        throw;
+    }
+}
+
+app.Run();
+```
+
+### Tenant Resolution Configuration
+
+By default, tenant resolution follows this priority order:
+1. **Header** - `X-Tenant-Id` or `X-Tenant-Slug` HTTP headers
+2. **Claims** - `tenant_id` or `tenant_slug` user claims
+3. **Route** - `{tenantId}` or `{slug}` route parameters
+4. **Subdomain** - Subdomain from host (e.g., `tenant.example.com`)
+5. **Default** - Fallback tenant configured in options
+
+You can customize the resolution strategies and default tenant:
+
+```csharp
+builder.Services.AddTenantIsolationSqlServer(connectionString, options =>
+{
+    // ... other options
+});
+
+// Configure tenant resolution options
+builder.Services.Configure<TenantResolutionOptions>(resolutionOptions =>
+{
+    // Customize strategy order (highest priority first)
+    resolutionOptions.ResolutionStrategies = new List<TenantResolutionStrategy>
+    {
+        TenantResolutionStrategy.Header,    // Check headers first
+        TenantResolutionStrategy.Subdomain, // Then subdomain
+        TenantResolutionStrategy.Route,     // Then route parameters
+        TenantResolutionStrategy.Claims,    // Then claims
+        TenantResolutionStrategy.Default    // Finally default
+    };
+    
+    // Set a default tenant (optional)
+    resolutionOptions.DefaultTenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+    resolutionOptions.DefaultTenantSlug = "default";
+    resolutionOptions.ThrowOnResolutionFailure = false; // Return default instead of throwing
+});
+```
+
+### Accessing Tenant Context
+
+Once tenant resolution middleware is configured, you can access the current tenant in controllers, services, or middleware:
+
+#### Using ITenantResolutionService (Recommended)
+
+```csharp
+using Microsoft.AspNetCore.Mvc;
+using TenantIsolation.Services;
+
+[ApiController]
+[Route("api/[controller]")]
+public class MyController : ControllerBase
+{
+    private readonly ITenantResolutionService _tenantResolutionService;
+    
+    public MyController(ITenantResolutionService tenantResolutionService)
+    {
+        _tenantResolutionService = tenantResolutionService;
+    }
+    
+    [HttpGet("data")]
+    public IActionResult GetTenantData()
+    {
+        var tenant = _tenantResolutionService.GetCurrentTenant();
+        if (tenant == null)
+            return BadRequest("No tenant resolved for this request");
+        
+        // Use tenant.Id for tenant-scoped operations
+        return Ok(new { 
+            TenantId = tenant.Id,
+            TenantName = tenant.Name,
+            Message = $"This data is specific to tenant {tenant.Name}"
+        });
+    }
+}
+```
+
+#### Direct HttpContext Access
+
+```csharp
+using Microsoft.AspNetCore.Mvc;
+using TenantIsolation.Constants;
+
+[ApiController]
+[Route("api/[controller]")]
+public class MyController : ControllerBase
+{
+    [HttpGet("data")]
+    public IActionResult GetTenantData()
+    {
+        var tenant = HttpContext.Items[TenantConstants.CurrentTenantContextKey] as Tenant;
+        if (tenant == null)
+            return BadRequest("No tenant resolved for this request");
+        
+        return Ok(new { 
+            TenantId = tenant.Id,
+            TenantName = tenant.Name
+        });
+    }
+}
+```
+
+### Example: Header-Based Tenant Resolution
+
+To identify tenants via HTTP header (most common for APIs):
+
+```http
+GET /api/data
+X-Tenant-Id: 11111111-1111-1111-1111-111111111111
+```
+
+Or using tenant slug:
+
+```http
+GET /api/data
+X-Tenant-Slug: my-tenant-slug
+```
+
+### Example: Subdomain-Based Tenant Resolution
+
+To identify tenants via subdomain:
+
+```http
+GET /api/data
+Host: my-tenant.example.com
+```
+
+### Example: Route Parameter-Based Tenant Resolution
+
+To identify tenants via route parameters:
+
+```csharp
+app.MapGet("/api/{tenantId}/data", (Guid tenantId, ITenantResolutionService tenantService) =>
+{
+    var tenant = tenantService.GetCurrentTenant();
+    return Results.Ok(new { TenantId = tenant.Id, Data = "tenant-specific data" });
+});
+```
+
+### Database Context Usage
+
+The library provides a tenant-aware `DbContext` that automatically filters data based on the resolved tenant:
+
+```csharp
+using TenantIsolation.Data;
+using TenantIsolation.Services;
+
+public class MyService
+{
+    private readonly TenantDbContext _dbContext;
+    private readonly ITenantResolutionService _tenantResolutionService;
+    
+    public MyService(TenantDbContext dbContext, ITenantResolutionService tenantResolutionService)
+    {
+        _dbContext = dbContext;
+        _tenantResolutionService = tenantResolutionService;
+    }
+    
+    public async Task<List<Organization>> GetOrganizationsAsync()
+    {
+        var tenant = _tenantResolutionService.GetCurrentTenant();
+        if (tenant == null)
+            throw new InvalidOperationException("No tenant resolved");
+        
+        // This query automatically filters by the current tenant's Id
+        return await _dbContext.Organizations.ToListAsync();
+    }
+}
+```
+
 ## Models
 
 ### TenantConfiguration
