@@ -269,6 +269,140 @@ public class MyService
 }
 ```
 
+## Data isolation with EF Core
+
+Tenant-owned rows are isolated with an EF Core global query filter (reads) and tenant stamping in `SaveChangesAsync` (writes). The library does not ship a tenant-owned interface or a filter type, so the example below is app code. It uses the library's `ITenantResolutionService` for the current tenant.
+
+### 1. Tenant-owned entity
+
+```csharp
+public interface ITenantOwned
+{
+    Guid TenantId { get; set; }
+}
+
+public class Invoice : ITenantOwned
+{
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public string Number { get; set; } = null!;
+    public decimal Amount { get; set; }
+}
+```
+
+### 2. DbContext with a query filter and SaveChanges stamping
+
+The filter reads the context's own `_tenantId` field. Each context instance therefore filters by its own tenant. Do not capture a tenant id in a local variable inside `OnModelCreating`. EF Core caches the model per context type, so the first tenant's value would be reused for every later context.
+
+```csharp
+using Microsoft.EntityFrameworkCore;
+
+public class AppDbContext : DbContext
+{
+    private readonly Guid? _tenantId;
+
+    public AppDbContext(DbContextOptions<AppDbContext> options, Guid? tenantId)
+        : base(options)
+    {
+        _tenantId = tenantId;
+    }
+
+    public DbSet<Invoice> Invoices => Set<Invoice>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+
+        // Reads this instance's _tenantId, so every context filters by its own tenant.
+        modelBuilder.Entity<Invoice>().HasQueryFilter(i => i.TenantId == _tenantId);
+    }
+
+    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        foreach (var entry in ChangeTracker.Entries().Where(e => e.State == EntityState.Added && e.Entity is ITenantOwned))
+        {
+            if (_tenantId is null)
+                throw new InvalidOperationException("Cannot add tenant-owned entities without a current tenant.");
+
+            ((ITenantOwned)entry.Entity).TenantId = _tenantId.Value;
+        }
+
+        return base.SaveChangesAsync(cancellationToken);
+    }
+}
+```
+
+### 3. Wiring for HTTP requests
+
+Register the context so that each request gets the tenant resolved for that request:
+
+```csharp
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using TenantIsolation.Services;
+
+builder.Services.AddTenantIsolationSqlServer(connectionString);
+builder.Services.AddDbContext<AppDbContext>(options => options.UseSqlServer(connectionString));
+builder.Services.AddScoped(sp => new AppDbContext(
+    sp.GetRequiredService<DbContextOptions<AppDbContext>>(),
+    sp.GetRequiredService<ITenantResolutionService>().GetCurrentTenantId()));
+```
+
+The second `AddScoped` registration replaces the one that `AddDbContext` created, so the tenant-aware factory is the one that gets resolved.
+
+### 4. Queries return only the current tenant's rows
+
+```csharp
+public class InvoiceService
+{
+    private readonly AppDbContext _db;
+
+    public InvoiceService(AppDbContext db) => _db = db;
+
+    public Task<List<Invoice>> GetInvoicesAsync() =>
+        _db.Invoices.OrderBy(i => i.Number).ToListAsync();
+}
+```
+
+`GetInvoicesAsync` has no tenant predicate. The filter adds `TenantId == <current tenant>` to every query. Given rows `A-1`, `A-2` for tenant A and `B-1` for tenant B:
+
+```csharp
+// Context for tenant A
+await using var a = new AppDbContext(options, tenantA);
+await a.Invoices.Select(i => i.Number).ToListAsync();   // ["A-1", "A-2"]
+
+// Context for tenant B
+await using var b = new AppDbContext(options, tenantB);
+await b.Invoices.Select(i => i.Number).ToListAsync();   // ["B-1"]
+```
+
+### Gotchas
+
+**`IgnoreQueryFilters()` removes the tenant filter.** It also removes any other filters on the query. Use it only in code that is meant to see every tenant, such as an admin or maintenance job, and state why in a comment. For example, `db.Invoices.IgnoreQueryFilters().CountAsync()` returns rows from all tenants.
+
+**Migrations.** Query filters are not schema, so they do not appear in migrations. Add an index on `TenantId` yourself, because every filtered query uses it. `dotnet ef` builds the context at design time without the DI container. `AppDbContext` takes a tenant id, so add an `IDesignTimeDbContextFactory<AppDbContext>` that passes `null`.
+
+**Background jobs have no tenant.** Hosted services and queue consumers run outside a request, so `ITenantResolutionService.GetCurrentTenantId()` returns `null`. A context with no tenant fails closed. Queries return zero rows, and saving a new tenant-owned entity throws. Open a scope for each tenant and pass the tenant id explicitly:
+
+```csharp
+public static async Task RunForTenantAsync(IServiceProvider root, Guid tenantId)
+{
+    using var scope = root.CreateScope();
+    var options = scope.ServiceProvider.GetRequiredService<DbContextOptions<AppDbContext>>();
+
+    await using var db = new AppDbContext(options, tenantId);
+    // Queries and SaveChangesAsync now operate on this tenant only.
+}
+```
+
+Do not run a background job with a `null` tenant id to "see everything". Use `IgnoreQueryFilters()` deliberately, as described above.
+
+**Raw SQL bypasses filters.** `ExecuteSqlRaw`, `ExecuteSqlInterpolated`, and ADO.NET commands do not apply query filters. Add the tenant predicate yourself.
+
+**Stamping covers only new rows.** The `SaveChangesAsync` override sets `TenantId` on `Added` entities. It does not stop an existing row from being moved to another tenant by changing its `TenantId`. If that matters, check `entry.Property(nameof(ITenantOwned.TenantId)).IsModified` for `Modified` entries and throw.
+
+**Do not rely on `TenantDbContext`'s built-in tenant filters.** `TenantDbContext` applies its tenant filters in `OnModelCreating` from a value captured at model-build time. Because EF Core caches the model per context type, whichever context is created first decides the filters for the whole process. In testing, a context created without a tenant was followed by tenant contexts that still returned rows from every tenant. Use the pattern in this section for your own entities until that is fixed.
+
 ## Models
 
 ### TenantConfiguration
