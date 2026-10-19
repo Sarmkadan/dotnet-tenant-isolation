@@ -33,6 +33,8 @@ public sealed class TenantResolutionOptionsStartupValidationTests
             .ConfigureServices(services =>
             {
                 services.AddTenantIsolationInMemory("TenantResolutionOptionsStartupValidationTests");
+                // TenantStoreOptions requires a store source; supply one so these tests isolate tenant resolution.
+                services.Configure<TenantStoreOptions>(o => o.ConnectionString = "Server=.;Database=Tenants;");
                 configure(services);
             })
             .Build();

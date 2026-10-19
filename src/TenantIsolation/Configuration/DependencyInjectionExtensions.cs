@@ -101,6 +101,18 @@ public static class DependencyInjectionExtensions
         // Fail fast at host start (not on the first request) if tenant resolution is misconfigured
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<TenantResolutionOptions>, TenantResolutionOptionsValidator>());
         services.AddOptions<TenantResolutionOptions>().ValidateOnStart();
+
+        // Bind TenantIsolation:TenantStore and fail fast at host start if no tenant source or a negative cache duration is configured.
+        // Guarded because AddTenantIsolation can run more than once per container, and the binder appends to the
+        // StaticTenants list on every bind, which would duplicate entries and fail validation.
+        if (!services.Any(d => d.ServiceType == typeof(IValidateOptions<TenantStoreOptions>)))
+        {
+            services.AddSingleton<IValidateOptions<TenantStoreOptions>, TenantStoreOptionsValidator>();
+            services.AddOptions<TenantStoreOptions>()
+                .BindConfiguration(TenantStoreOptions.SectionName)
+                .ValidateOnStart();
+        }
+
         return services;
     }
 

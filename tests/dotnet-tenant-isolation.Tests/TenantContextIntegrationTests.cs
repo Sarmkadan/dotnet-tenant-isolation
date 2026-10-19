@@ -172,6 +172,8 @@ public class TenantContextIntegrationTests : IClassFixture<WebApplicationFactory
                     options => options.UseInMemoryDatabase("TestTenantDb"),
                     opts => { opts.AutoMigrate = false; });
 
+                services.Configure<TenantStoreOptions>(o => o.ConnectionString = "Server=.;Database=Tenants;");
+
                 // Register the memory cache provider
                 services.AddSingleton<ICacheProvider, MemoryCacheProvider>();
 
@@ -422,6 +424,8 @@ public class TenantContextIntegrationTests : IClassFixture<WebApplicationFactory
                 services.AddTenantIsolation(
                     options => options.UseInMemoryDatabase("TestTenantDb"),
                     opts => { opts.AutoMigrate = false; });
+
+                services.Configure<TenantStoreOptions>(o => o.ConnectionString = "Server=.;Database=Tenants;");
 
                 // Create a mock for IDynamicTenantStore
                 var mock = new Mock<IDynamicTenantStore>();

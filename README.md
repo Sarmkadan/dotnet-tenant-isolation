@@ -138,6 +138,30 @@ builder.Services.Configure<TenantResolutionOptions>(resolutionOptions =>
 });
 ```
 
+### Tenant Store Configuration
+
+The tenant store is bound from the `TenantIsolation:TenantStore` section (`TenantStoreOptions`) and validated at host startup (`ValidateOnStart`). The host fails to start with an `OptionsValidationException` that lists every problem if:
+
+- **No source is configured** - set `ConnectionString` or add at least one `StaticTenants` entry.
+- **`CacheDurationMinutes` is negative** - zero or greater is required.
+- **A `StaticTenants` entry has an empty or whitespace `Id`**, or **two entries share an `Id`** (compared case-insensitively).
+
+```json
+{
+  "TenantIsolation": {
+    "TenantStore": {
+      "ConnectionString": "Server=.;Database=TenantIsolation;Trusted_Connection=true;TrustServerCertificate=true;",
+      "CacheDurationMinutes": 60,
+      "StaticTenants": [
+        { "Id": "11111111-1111-1111-1111-111111111111" }
+      ]
+    }
+  }
+}
+```
+
+The same section ships in `src/TenantIsolation/appsettings.json`. Hosts that call `AddTenantIsolation*` must provide one of the two sources, or startup fails.
+
 ### Accessing Tenant Context
 
 Once tenant resolution middleware is configured, you can access the current tenant in controllers, services, or middleware:
