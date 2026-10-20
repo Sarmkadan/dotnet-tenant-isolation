@@ -87,6 +87,16 @@ public abstract class TenantEvent
     /// Event source (which service/module triggered it)
     /// </summary>
     public string Source { get; protected set; } = string.Empty;
+
+    /// <summary>
+    /// Returns a concise human-readable representation including the event type,
+    /// tenant ID, event ID (first 8 chars), and timestamp in UTC.
+    /// </summary>
+    /// <returns>A string in the format "EventType[TenantId=..., EventId=..., At=...]".</returns>
+    public override string ToString()
+    {
+        return $"{GetType().Name}[TenantId={TenantId}, EventId={EventId[..8]}, At={OccurredAt:u}]";
+    }
 }
 
 /// <summary>
