@@ -198,6 +198,9 @@ internal sealed class InMemoryTenantStore : IDynamicTenantStore
         return Task.FromResult(tenant);
     }
 
+    // Benchmark data is static, so there is no cache to invalidate.
+    public Task InvalidateTenantAsync(Guid tenantId) => Task.CompletedTask;
+
     public Task<IEnumerable<Tenant>> GetAllActiveTenantsAsync()
     {
         return Task.FromResult<IEnumerable<Tenant>>(_tenants.Where(t => t.Status == global::TenantIsolation.Constants.TenantStatus.Active));

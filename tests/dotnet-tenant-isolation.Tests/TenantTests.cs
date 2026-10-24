@@ -417,6 +417,30 @@ public class TenantTests
     }
 
     [Fact]
+    public void Resume_WhenCalled_SetsStatusToActiveAndUpdatesTimestamp()
+    {
+        // Arrange
+        var tenant = new Tenant
+        {
+            Id = TestId,
+            Slug = TestSlug,
+            Name = TestName,
+            AdminEmail = TestAdminEmail,
+            Status = TenantStatus.Suspended,
+            IsolationStrategy = TenantIsolationStrategy.DatabasePerTenant,
+            UpdatedAt = DateTime.UtcNow.AddDays(-1)
+        };
+        var beforeResume = DateTime.UtcNow.AddMinutes(-1);
+
+        // Act
+        tenant.Resume();
+
+        // Assert
+        Assert.Equal(TenantStatus.Active, tenant.Status);
+        Assert.True(tenant.UpdatedAt >= beforeResume);
+    }
+
+    [Fact]
     public void Suspend_WhenCalled_SetsStatusAndUpdatesTimestamp()
     {
         // Arrange

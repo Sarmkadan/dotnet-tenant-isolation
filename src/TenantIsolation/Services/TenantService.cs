@@ -153,6 +153,24 @@ public class TenantService
     }
 
     /// <summary>
+    /// Resume a suspended tenant. Reads from the database because suspended tenants
+    /// are not present in the dynamic store cache.
+    /// </summary>
+    public async Task<bool> ResumeTenantAsync(Guid tenantId)
+    {
+        var tenant = await _tenantRepository.GetByIdAsync(tenantId)
+            ?? throw new TenantNotResolvedException(tenantId.ToString());
+
+        if (tenant.Status != TenantStatus.Suspended)
+            throw new TenantNotActiveException(tenantId, "Only suspended tenants can be resumed");
+
+        if (!tenant.CanActivate())
+            throw new TenantNotActiveException(tenantId, "Tenant cannot be resumed in its current state");
+
+        return await _tenantRepository.ResumeTenantAsync(tenantId);
+    }
+
+    /// <summary>
     /// Delete tenant (soft delete)
     /// </summary>
     public async Task<bool> DeleteTenantAsync(Guid tenantId)

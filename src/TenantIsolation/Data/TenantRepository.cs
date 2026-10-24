@@ -200,6 +200,20 @@ public class TenantRepository : Repository<Tenant>
     }
 
     /// <summary>
+    /// Resume a suspended tenant
+    /// </summary>
+    public virtual async Task<bool> ResumeTenantAsync(Guid tenantId)
+    {
+        var tenant = await GetByIdAsync(tenantId);
+        if (tenant == null || tenant.Status != TenantStatus.Suspended || !tenant.CanActivate())
+            return false;
+
+        tenant.Resume();
+        await UpdateAsync(tenant);
+        return true;
+    }
+
+    /// <summary>
     /// Get billing summary
     /// </summary>
     public virtual async Task<object> GetBillingSummaryAsync()

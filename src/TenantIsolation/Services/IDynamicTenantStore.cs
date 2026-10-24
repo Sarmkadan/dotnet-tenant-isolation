@@ -35,6 +35,13 @@ public interface IDynamicTenantStore
     /// <param name="tenantId">The unique identifier of the tenant.</param>
     /// <returns>The tenant if found, otherwise null.</returns>
     Task<Tenant?> GetTenantByIdAsync(Guid tenantId);
+
+    /// <summary>
+    /// Re-reads a single tenant from the source of truth and reconciles the cache with it.
+    /// An active tenant is added or updated in the store; any other tenant is removed.
+    /// </summary>
+    /// <param name="tenantId">The unique identifier of the tenant to refresh.</param>
+    Task InvalidateTenantAsync(Guid tenantId);
 }
 
 /// <summary>

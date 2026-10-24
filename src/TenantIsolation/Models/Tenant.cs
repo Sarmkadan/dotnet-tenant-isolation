@@ -180,4 +180,13 @@ public class Tenant
         Status = TenantStatus.Suspended;
         UpdatedAt = DateTime.UtcNow;
     }
+
+    /// <summary>
+    /// Resume access for a suspended tenant
+    /// </summary>
+    public void Resume()
+    {
+        Status = TenantStatus.Active;
+        UpdatedAt = DateTime.UtcNow;
+    }
 }

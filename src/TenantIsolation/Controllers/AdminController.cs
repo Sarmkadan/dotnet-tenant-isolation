@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using TenantIsolation.BackgroundTasks;
 using TenantIsolation.Constants;
+using TenantIsolation.Events;
 using TenantIsolation.Formatters;
 using TenantIsolation.Services;
 
@@ -23,6 +24,8 @@ namespace TenantIsolation.Controllers;
 public class AdminController : ControllerBase
 {
     private readonly TenantService _tenantService;
+    private readonly IDynamicTenantStore _dynamicTenantStore;
+    private readonly IEventPublisher? _eventPublisher;
     private readonly IResponseFormatter _formatter;
     private readonly IBackgroundTaskQueue _taskQueue;
     private readonly ILogger<AdminController> _logger;
@@ -35,11 +38,15 @@ public class AdminController : ControllerBase
 
     public AdminController(
         TenantService tenantService,
+        IDynamicTenantStore dynamicTenantStore,
         IResponseFormatter formatter,
         IBackgroundTaskQueue taskQueue,
-        ILogger<AdminController> logger)
+        ILogger<AdminController> logger,
+        IEventPublisher? eventPublisher = null)
     {
         _tenantService = tenantService;
+        _dynamicTenantStore = dynamicTenantStore;
+        _eventPublisher = eventPublisher;
         _formatter = formatter;
         _taskQueue = taskQueue;
         _logger = logger;
@@ -114,11 +121,21 @@ public class AdminController : ControllerBase
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        if (request.Reason?.Length > 255)
+        {
+            return BadRequest(_formatter.Error("Suspension reason cannot exceed 255 characters"));
+        }
+
         try
         {
             var result = await _tenantService.SuspendTenantAsync(tenantId, request.Reason);
             if (result)
             {
+                await _dynamicTenantStore.InvalidateTenantAsync(tenantId);
+                await PublishTenantEventAsync(
+                    new TenantSuspendedEvent { SuspensionReason = request.Reason, SuspendedAt = DateTime.UtcNow },
+                    tenantId);
+
                 _logger.LogWarning("Tenant {TenantId} suspended administratively. Reason: {Reason}",
                     tenantId, request.Reason ?? "Not specified");
                 return Ok(_formatter.Success("Tenant suspended successfully"));
@@ -154,6 +171,60 @@ public class AdminController : ControllerBase
         {
             _logger.LogError(ex, "Error activating tenant {TenantId}", tenantId);
             return BadRequest(_formatter.Error($"Error: {ex.Message}"));
+        }
+    }
+
+    /// <summary>
+    /// Resume a suspended tenant (administrative action)
+    /// </summary>
+    [HttpPost("tenants/{tenantId}/resume")]
+    public async Task<ActionResult<ApiResponse<object>>> ResumeTenant(Guid tenantId)
+    {
+        try
+        {
+            var result = await _tenantService.ResumeTenantAsync(tenantId);
+            if (result)
+            {
+                await _dynamicTenantStore.InvalidateTenantAsync(tenantId);
+                await PublishTenantEventAsync(
+                    new TenantReactivatedEvent { ReactivatedAt = DateTime.UtcNow },
+                    tenantId);
+
+                _logger.LogInformation("Tenant {TenantId} resumed administratively", tenantId);
+                return Ok(_formatter.Success("Tenant resumed successfully"));
+            }
+
+            return BadRequest(_formatter.Error("Failed to resume tenant"));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error resuming tenant {TenantId}", tenantId);
+            return BadRequest(_formatter.Error($"Error: {ex.Message}"));
+        }
+    }
+
+    /// <summary>
+    /// Publishes a tenant event if the event bus is registered. Called after the state change
+    /// has been committed, so a publishing failure is logged rather than reported as a failed request.
+    /// </summary>
+    private async Task PublishTenantEventAsync<TEvent>(TEvent @event, Guid tenantId) where TEvent : TenantEvent
+    {
+        @event.SetTenantId(tenantId);
+
+        if (_eventPublisher is null)
+        {
+            _logger.LogWarning("Event bus is not enabled; {EventType} for tenant {TenantId} was not published",
+                typeof(TEvent).Name, tenantId);
+            return;
+        }
+
+        try
+        {
+            await _eventPublisher.PublishAsync(@event);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to publish {EventType} for tenant {TenantId}", typeof(TEvent).Name, tenantId);
         }
     }
 

@@ -84,6 +84,14 @@ public abstract class TenantEvent
     }
 
     /// <summary>
+    /// Sets the tenant associated with this event
+    /// </summary>
+    public void SetTenantId(Guid tenantId)
+    {
+        TenantId = tenantId;
+    }
+
+    /// <summary>
     /// Event source (which service/module triggered it)
     /// </summary>
     public string Source { get; protected set; } = string.Empty;

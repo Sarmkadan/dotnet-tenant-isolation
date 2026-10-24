@@ -85,6 +85,27 @@ public class DynamicTenantStore : IDynamicTenantStore, IDisposable
     }
 
     /// <summary>
+    /// Re-reads a single tenant from the database and reconciles the cache with it,
+    /// without waiting for the next periodic reload.
+    /// </summary>
+    public async Task InvalidateTenantAsync(Guid tenantId)
+    {
+        var latest = await _tenantRepository.GetByIdAsync(tenantId);
+
+        if (latest is { Status: TenantStatus.Active, IsDeleted: false })
+        {
+            _tenantCache[tenantId] = latest;
+            _logger.LogInformation("Tenant {TenantId} ('{TenantSlug}') refreshed in dynamic store.", latest.Id, latest.Slug);
+            OnTenantRegistered?.Invoke(this, new TenantEventArgs { Tenant = latest });
+        }
+        else if (_tenantCache.TryRemove(tenantId, out var removed))
+        {
+            _logger.LogInformation("Tenant {TenantId} ('{TenantSlug}') removed from dynamic store.", removed.Id, removed.Slug);
+            OnTenantRemoved?.Invoke(this, new TenantEventArgs { Tenant = removed });
+        }
+    }
+
+    /// <summary>
     /// Loads all active tenants from the database into the cache.
     /// </summary>
     private async Task LoadTenantsAsync()
