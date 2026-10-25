@@ -147,6 +147,9 @@ public class HealthCheckService : IHealthCheckService
     /// <param name="logger">The logger used for health check diagnostics</param>
     public HealthCheckService(TenantDbContext dbContext, ILogger<HealthCheckService> logger)
     {
+        ArgumentNullException.ThrowIfNull(dbContext);
+        ArgumentNullException.ThrowIfNull(logger);
+
         _dbContext = dbContext;
         _logger = logger;
         _componentCache = new ConcurrentDictionary<string, ComponentHealthInfo>();
@@ -229,6 +232,8 @@ public class HealthCheckService : IHealthCheckService
     /// <returns>A task representing the asynchronous operation, containing the component health information</returns>
     public async Task<ComponentHealthInfo> CheckComponentAsync(string componentName)
     {
+        ArgumentNullException.ThrowIfNull(componentName);
+
         return componentName.ToLowerInvariant() switch
         {
             "database" => await CheckDatabaseAsync(),
@@ -374,6 +379,8 @@ public static class HealthCheckServiceExtensions
     /// <returns>The service collection for chaining</returns>
     public static IServiceCollection AddHealthCheckService(this IServiceCollection services)
     {
+        ArgumentNullException.ThrowIfNull(services);
+
         services.AddScoped<IHealthCheckService, HealthCheckService>();
         return services;
     }
