@@ -63,4 +63,16 @@ public class TenantResolutionResult
     /// Implicit conversion from Tenant for backward compatibility.
     /// </summary>
     public static implicit operator Tenant?(TenantResolutionResult result) => result.Tenant;
+
+    /// <summary>
+    /// Returns a concise summary of the resolution outcome.
+    /// </summary>
+    /// <returns>
+    /// On success, the resolved tenant's slug and the strategy used
+    /// (for example, <c>Resolved 'acme' via Header</c>); otherwise a failure message.
+    /// </returns>
+    public override string ToString() =>
+        Tenant is { } tenant
+            ? $"Resolved '{tenant.Slug}' via {ResolvedStrategy}"
+            : "Tenant resolution failed";
 }
