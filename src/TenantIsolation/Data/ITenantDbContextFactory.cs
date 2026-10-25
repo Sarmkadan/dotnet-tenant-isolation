@@ -9,6 +9,7 @@ namespace TenantIsolation.Data;
 /// <summary>
 /// Factory to create tenant-aware DbContext instances.
 /// </summary>
+/// <typeparam name="TContext">The type of DbContext to create.</typeparam>
 public interface ITenantDbContextFactory<TContext> where TContext : DbContext
 {
     /// <summary>
