@@ -17,7 +17,7 @@ namespace TenantIsolation.Utilities;
 public static class JsonUtility
 {
     // ------------------------------------------------------------------------
-    // Static readonly JsonSerializerOptions – never instantiated per call
+    // Static readonly JsonSerializerOptions - never instantiated per call
     // ------------------------------------------------------------------------
     private static readonly JsonSerializerOptions DefaultOptions = new()
     {
@@ -277,7 +277,7 @@ public static class JsonUtility
     /// </summary>
     public static JsonSerializerOptions CreateCustomOptions(bool indented = false, bool ignoreNulls = true)
     {
-        // Return pre‑created static options – no per‑call instantiation
+        // Return pre-created static options - no per-call instantiation
         if (indented)
         {
             return ignoreNulls ? PrettyOptions : IndentedIncludeNullsOptions;
