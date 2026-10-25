@@ -28,6 +28,13 @@ public class AnalyticsController : ControllerBase, IEquatable<AnalyticsControlle
     private readonly ITenantUsageMeteringService _usageMeteringService;
     private readonly IExportService _exportService;
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AnalyticsController"/> class
+    /// </summary>
+    /// <param name="formatter">Formatter used to wrap responses in <see cref="ApiResponse{T}"/></param>
+    /// <param name="logger">Logger for controller diagnostics</param>
+    /// <param name="usageMeteringService">Service providing tenant usage metrics</param>
+    /// <param name="exportService">Service used to export usage records</param>
     public AnalyticsController(
         IResponseFormatter formatter,
         ILogger<AnalyticsController> logger,
@@ -40,6 +47,11 @@ public class AnalyticsController : ControllerBase, IEquatable<AnalyticsControlle
         _exportService = exportService;
     }
 
+    /// <summary>
+    /// Determines whether the specified controller has equal dependencies to this instance
+    /// </summary>
+    /// <param name="other">The controller to compare with</param>
+    /// <returns><c>true</c> if all injected dependencies are equal; otherwise <c>false</c></returns>
     public bool Equals(AnalyticsController? other)
     {
         if (other is null)
@@ -51,15 +63,36 @@ public class AnalyticsController : ControllerBase, IEquatable<AnalyticsControlle
             && EqualityComparer<IExportService>.Default.Equals(_exportService, other._exportService);
     }
 
+    /// <summary>
+    /// Determines whether the specified object is an <see cref="AnalyticsController"/> with equal dependencies
+    /// </summary>
+    /// <param name="obj">The object to compare with</param>
+    /// <returns><c>true</c> if the object is equal to this instance; otherwise <c>false</c></returns>
     public override bool Equals(object? obj) =>
         obj is AnalyticsController controller && Equals(controller);
 
+    /// <summary>
+    /// Returns a hash code based on the injected dependencies
+    /// </summary>
+    /// <returns>A hash code for this instance</returns>
     public override int GetHashCode() =>
         HashCode.Combine(_formatter, _logger, _usageMeteringService, _exportService);
 
+    /// <summary>
+    /// Determines whether two <see cref="AnalyticsController"/> instances are equal
+    /// </summary>
+    /// <param name="left">The first controller</param>
+    /// <param name="right">The second controller</param>
+    /// <returns><c>true</c> if the controllers are equal; otherwise <c>false</c></returns>
     public static bool operator ==(AnalyticsController? left, AnalyticsController? right) =>
         EqualityComparer<AnalyticsController>.Default.Equals(left, right);
 
+    /// <summary>
+    /// Determines whether two <see cref="AnalyticsController"/> instances are not equal
+    /// </summary>
+    /// <param name="left">The first controller</param>
+    /// <param name="right">The second controller</param>
+    /// <returns><c>true</c> if the controllers are not equal; otherwise <c>false</c></returns>
     public static bool operator !=(AnalyticsController? left, AnalyticsController? right) =>
         !(left == right);
 
@@ -422,15 +455,40 @@ public class AnalyticsController : ControllerBase, IEquatable<AnalyticsControlle
     /// </summary>
     public class HealthStatus
     {
+        /// <summary>
+        /// Overall system status
+        /// </summary>
         public string Status { get; set; } = string.Empty;
+
+        /// <summary>
+        /// UTC time at which the health check was performed
+        /// </summary>
         public DateTime Timestamp { get; set; }
+
+        /// <summary>
+        /// Health of each system component, keyed by component identifier
+        /// </summary>
         public Dictionary<string, ComponentHealth> Components { get; set; } = new();
     }
 
+    /// <summary>
+    /// Health status of a single system component
+    /// </summary>
     public class ComponentHealth
     {
+        /// <summary>
+        /// Human-readable component name
+        /// </summary>
         public string Name { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Component status
+        /// </summary>
         public string Status { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Response time of the component in milliseconds
+        /// </summary>
         public int ResponseTimeMs { get; set; }
     }
 
@@ -439,12 +497,39 @@ public class AnalyticsController : ControllerBase, IEquatable<AnalyticsControlle
     /// </summary>
     public class TenantActivityMetrics
     {
+        /// <summary>
+        /// Identifier of the tenant the metrics belong to
+        /// </summary>
         public Guid TenantId { get; set; }
+
+        /// <summary>
+        /// Number of active users in the period
+        /// </summary>
         public int ActiveUsers { get; set; }
+
+        /// <summary>
+        /// Average number of requests per hour
+        /// </summary>
         public int RequestsPerHour { get; set; }
+
+        /// <summary>
+        /// Amount of data processed in gigabytes
+        /// </summary>
         public decimal DataProcessedGb { get; set; }
+
+        /// <summary>
+        /// Storage used in gigabytes
+        /// </summary>
         public decimal StorageUsedGb { get; set; }
+
+        /// <summary>
+        /// UTC time of the tenant's most recent activity
+        /// </summary>
         public DateTime LastActivityAt { get; set; }
+
+        /// <summary>
+        /// Period the metrics cover (for example, <c>1h</c>)
+        /// </summary>
         public string Period { get; set; } = string.Empty;
     }
 
@@ -453,21 +538,70 @@ public class AnalyticsController : ControllerBase, IEquatable<AnalyticsControlle
     /// </summary>
     public class UsageStatistics
     {
+        /// <summary>
+        /// Period the statistics cover (for example, <c>1d</c>)
+        /// </summary>
         public string Period { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Total number of requests in the period
+        /// </summary>
         public long TotalRequests { get; set; }
+
+        /// <summary>
+        /// Number of successful requests in the period
+        /// </summary>
         public long SuccessfulRequests { get; set; }
+
+        /// <summary>
+        /// Number of failed requests in the period
+        /// </summary>
         public long FailedRequests { get; set; }
+
+        /// <summary>
+        /// Average response time in milliseconds
+        /// </summary>
         public int AverageResponseTimeMs { get; set; }
+
+        /// <summary>
+        /// 95th percentile response time in milliseconds
+        /// </summary>
         public int P95ResponseTimeMs { get; set; }
+
+        /// <summary>
+        /// 99th percentile response time in milliseconds
+        /// </summary>
         public int P99ResponseTimeMs { get; set; }
+
+        /// <summary>
+        /// Number of unique users in the period
+        /// </summary>
         public int UniqueUsers { get; set; }
+
+        /// <summary>
+        /// Most frequently requested endpoints
+        /// </summary>
         public List<EndpointUsage> TopEndpoints { get; set; } = new();
     }
 
+    /// <summary>
+    /// Request usage for a single endpoint
+    /// </summary>
     public class EndpointUsage
     {
+        /// <summary>
+        /// Endpoint path
+        /// </summary>
         public string Endpoint { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Number of requests to the endpoint
+        /// </summary>
         public long Requests { get; set; }
+
+        /// <summary>
+        /// Average response time of the endpoint in milliseconds
+        /// </summary>
         public int AverageResponseMs { get; set; }
     }
 
@@ -476,17 +610,50 @@ public class AnalyticsController : ControllerBase, IEquatable<AnalyticsControlle
     /// </summary>
     public class ErrorMetrics
     {
+        /// <summary>
+        /// Period the metrics cover (for example, <c>1h</c>)
+        /// </summary>
         public string Period { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Total number of errors in the period
+        /// </summary>
         public long TotalErrors { get; set; }
+
+        /// <summary>
+        /// Ratio of errors to total requests
+        /// </summary>
         public decimal ErrorRate { get; set; }
+
+        /// <summary>
+        /// Most frequent error types
+        /// </summary>
         public List<ErrorDetail> TopErrors { get; set; } = new();
+
+        /// <summary>
+        /// Endpoints that produced the most errors
+        /// </summary>
         public List<string> MostAffectedEndpoints { get; set; } = new();
     }
 
+    /// <summary>
+    /// Occurrences of a single error type
+    /// </summary>
     public class ErrorDetail
     {
+        /// <summary>
+        /// Error type name
+        /// </summary>
         public string ErrorType { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Number of occurrences of the error
+        /// </summary>
         public int Count { get; set; }
+
+        /// <summary>
+        /// UTC time of the most recent occurrence
+        /// </summary>
         public DateTime LastOccurred { get; set; }
     }
 }
