@@ -145,6 +145,8 @@ public class BackgroundTaskQueue : IBackgroundTaskQueue
     /// <param name="logger">The logger instance.</param>
     public BackgroundTaskQueue(ILogger<BackgroundTaskQueue> logger)
     {
+        ArgumentNullException.ThrowIfNull(logger);
+
         _queue = new PriorityQueue<BackgroundTask, BackgroundTaskPriority>();
         _signal = new SemaphoreSlim(0);
         _logger = logger;
@@ -260,6 +262,10 @@ public class BackgroundTaskHostedService : BackgroundService
         ILogger<BackgroundTaskHostedService> logger,
         IServiceProvider serviceProvider)
     {
+        ArgumentNullException.ThrowIfNull(taskQueue);
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(serviceProvider);
+
         _taskQueue = taskQueue;
         _logger = logger;
         _serviceProvider = serviceProvider;
@@ -349,6 +355,8 @@ public static class BackgroundTaskExtensions
     /// <returns>The service collection for chaining.</returns>
     public static IServiceCollection AddBackgroundTaskQueue(this IServiceCollection services)
     {
+        ArgumentNullException.ThrowIfNull(services);
+
         services.AddSingleton<IBackgroundTaskQueue, BackgroundTaskQueue>();
         services.AddHostedService<BackgroundTaskHostedService>();
         return services;
