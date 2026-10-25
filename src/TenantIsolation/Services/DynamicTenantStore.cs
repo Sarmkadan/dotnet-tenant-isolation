@@ -28,9 +28,23 @@ public class DynamicTenantStore : IDynamicTenantStore, IDisposable
     private readonly TenantIsolationOptions _options;
     private readonly object _lock = new object();
 
+    /// <summary>
+    /// Raised when a tenant is added to the store or its data changes.
+    /// </summary>
     public event EventHandler<TenantEventArgs>? OnTenantRegistered;
+
+    /// <summary>
+    /// Raised when a tenant is removed from the store.
+    /// </summary>
     public event EventHandler<TenantEventArgs>? OnTenantRemoved;
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="DynamicTenantStore"/> class and performs an initial synchronous load of active tenants.
+    /// </summary>
+    /// <param name="tenantRepository">The repository used to read tenant data from the database.</param>
+    /// <param name="logger">The logger used to report store activity and errors.</param>
+    /// <param name="options">The tenant isolation options, including the reload interval.</param>
+    /// <exception cref="ArgumentNullException">Thrown when any of the parameters is <c>null</c>.</exception>
     public DynamicTenantStore(
         TenantRepository tenantRepository,
         ILogger<DynamicTenantStore> logger,
@@ -73,11 +87,20 @@ public class DynamicTenantStore : IDynamicTenantStore, IDisposable
         _logger.LogInformation("DynamicTenantStore stopped.");
     }
 
+    /// <summary>
+    /// Retrieves all active tenants currently held in the cache.
+    /// </summary>
+    /// <returns>A collection of active tenants.</returns>
     public Task<IEnumerable<Tenant>> GetAllActiveTenantsAsync()
     {
         return Task.FromResult<IEnumerable<Tenant>>(_tenantCache.Values.Where(t => t.Status == TenantStatus.Active));
     }
 
+    /// <summary>
+    /// Retrieves a tenant from the cache by its identifier.
+    /// </summary>
+    /// <param name="tenantId">The unique identifier of the tenant.</param>
+    /// <returns>The tenant if found in the cache, otherwise <c>null</c>.</returns>
     public Task<Tenant?> GetTenantByIdAsync(Guid tenantId)
     {
         _tenantCache.TryGetValue(tenantId, out var tenant);
@@ -217,6 +240,9 @@ public class DynamicTenantStore : IDynamicTenantStore, IDisposable
                t1.UpdatedAt == t2.UpdatedAt; // Check UpdateAt to detect changes
     }
 
+    /// <summary>
+    /// Releases the resources used by the background reload timer.
+    /// </summary>
     public void Dispose()
     {
         _reloadTimer?.Dispose();
