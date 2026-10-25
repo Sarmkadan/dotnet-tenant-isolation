@@ -24,8 +24,8 @@ public class TenantCleanupWorker : BackgroundService
     private readonly ILogger<TenantCleanupWorker> _logger;
     private readonly PeriodicTimer _timer;
 
-    // Run cleanup weekly
-    private static readonly TimeSpan DefaultCheckInterval = TimeSpan.FromDays(1);
+    // Run cleanup daily (shared with TenantCleanupWorkerExtensions as the default interval)
+    internal static readonly TimeSpan DefaultCheckInterval = TimeSpan.FromDays(1);
 
     // Retention period for soft-deleted records (30 days)
     private static readonly TimeSpan DefaultRetentionPeriod = TimeSpan.FromDays(30);
@@ -280,7 +280,7 @@ public static class TenantCleanupWorkerExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
 
-        return builder.AddTenantCleanupWorker(TimeSpan.FromDays(1), retentionPeriod);
+        return builder.AddTenantCleanupWorker(TenantCleanupWorker.DefaultCheckInterval, retentionPeriod);
     }
 
     /// <summary>
