@@ -126,6 +126,7 @@ public class TenantConnectionString
     /// <summary>
     /// Build a test connection string with timeout options
     /// </summary>
+    /// <returns>The connection string with the connection timeout set to 5 seconds</returns>
     public string GetTestConnectionString()
     {
         // Return connection string with shorter timeout for testing
@@ -138,6 +139,7 @@ public class TenantConnectionString
     /// <summary>
     /// Extract hostname from connection string
     /// </summary>
+    /// <returns>The <see cref="ServerHost"/> value if set, otherwise the Server or Host value parsed from the connection string, or "unknown"</returns>
     public string ExtractHostname()
     {
         if (!string.IsNullOrEmpty(ServerHost))
@@ -159,6 +161,8 @@ public class TenantConnectionString
     /// <summary>
     /// Validate connection string format
     /// </summary>
+    /// <param name="errorMessage">When validation fails, a message describing the first failing check; otherwise <c>null</c></param>
+    /// <returns><c>true</c> if the connection string passes all checks; otherwise <c>false</c></returns>
     public bool IsValidConnectionString(out string? errorMessage)
     {
         errorMessage = null;
