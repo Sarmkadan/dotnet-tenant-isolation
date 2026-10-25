@@ -19,8 +19,19 @@ namespace TenantIsolation.Services;
 /// </summary>
 public enum ExportFormat
 {
+    /// <summary>
+    /// JSON format (indented)
+    /// </summary>
     Json,
+
+    /// <summary>
+    /// Comma-separated values
+    /// </summary>
     Csv,
+
+    /// <summary>
+    /// XML format
+    /// </summary>
     Xml
 }
 
@@ -29,12 +40,39 @@ public enum ExportFormat
 /// </summary>
 public class ExportRequest
 {
+    /// <summary>
+    /// Tenant that owns the exported data
+    /// </summary>
     public Guid TenantId { get; set; }
+
+    /// <summary>
+    /// Resource type being exported; also used as the XML root element name and file name prefix
+    /// </summary>
     public string ResourceType { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Output format
+    /// </summary>
     public ExportFormat Format { get; set; } = ExportFormat.Json;
+
+    /// <summary>
+    /// Optional filters for the export
+    /// </summary>
     public Dictionary<string, object>? Filters { get; set; }
+
+    /// <summary>
+    /// Optional list of property names to include; when null, all properties are exported
+    /// </summary>
     public List<string>? IncludeFields { get; set; }
+
+    /// <summary>
+    /// Optional maximum number of records allowed in the export
+    /// </summary>
     public int? MaxRecords { get; set; }
+
+    /// <summary>
+    /// Whether to gzip-compress the exported content
+    /// </summary>
     public bool Compress { get; set; }
 }
 
@@ -43,14 +81,49 @@ public class ExportRequest
 /// </summary>
 public class ExportResult
 {
+    /// <summary>
+    /// Unique identifier of the export (32-character hexadecimal GUID)
+    /// </summary>
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
+
+    /// <summary>
+    /// Tenant that owns the exported data
+    /// </summary>
     public Guid TenantId { get; set; }
+
+    /// <summary>
+    /// Resource type that was exported
+    /// </summary>
     public string ResourceType { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Format of the exported data (before compression)
+    /// </summary>
     public ExportFormat Format { get; set; }
+
+    /// <summary>
+    /// Exported content bytes (gzip-compressed when the request asked for compression)
+    /// </summary>
     public byte[] Content { get; set; } = Array.Empty<byte>();
+
+    /// <summary>
+    /// MIME content type of <see cref="Content"/>
+    /// </summary>
     public string ContentType { get; set; } = "application/octet-stream";
+
+    /// <summary>
+    /// Suggested file name for the exported content
+    /// </summary>
     public string FileName { get; set; } = string.Empty;
+
+    /// <summary>
+    /// UTC timestamp when the export was created
+    /// </summary>
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// Size of <see cref="Content"/> in bytes
+    /// </summary>
     public long SizeBytes { get; set; }
 }
 
@@ -85,11 +158,24 @@ public class ExportService : IExportService
 
     private readonly ILogger<ExportService> _logger;
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ExportService"/> class
+    /// </summary>
+    /// <param name="logger">Logger used to record export activity</param>
     public ExportService(ILogger<ExportService> logger)
     {
         _logger = logger;
     }
 
+    /// <summary>
+    /// Export data to the format specified in the request
+    /// </summary>
+    /// <param name="request">Export request describing format, fields and options</param>
+    /// <param name="data">Records to export</param>
+    /// <returns>The export result containing the content and metadata</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="request"/> is null</exception>
+    /// <exception cref="ArgumentException">Thrown when the resource type is empty or whitespace</exception>
+    /// <exception cref="InvalidOperationException">Thrown when the record count exceeds <see cref="ExportRequest.MaxRecords"/></exception>
     public Task<ExportResult> ExportAsync(ExportRequest request, List<object> data)
     {
         if (request == null)
@@ -155,6 +241,11 @@ public class ExportService : IExportService
         return Task.FromResult(result);
     }
 
+    /// <summary>
+    /// Get supported formats for resource type
+    /// </summary>
+    /// <param name="resourceType">Resource type to check (currently ignored; all resource types support the same formats)</param>
+    /// <returns>The export formats available for the resource type</returns>
     public IEnumerable<ExportFormat> GetSupportedFormats(string resourceType)
     {
         return new[] { ExportFormat.Json, ExportFormat.Csv, ExportFormat.Xml };
@@ -287,6 +378,11 @@ public class ExportService : IExportService
 /// </summary>
 public static class ExportServiceExtensions
 {
+    /// <summary>
+    /// Registers <see cref="IExportService"/> as a scoped service backed by <see cref="ExportService"/>
+    /// </summary>
+    /// <param name="services">Service collection to register into</param>
+    /// <returns>The same service collection, for chaining</returns>
     public static IServiceCollection AddExportService(this IServiceCollection services)
     {
         services.AddScoped<IExportService, ExportService>();
