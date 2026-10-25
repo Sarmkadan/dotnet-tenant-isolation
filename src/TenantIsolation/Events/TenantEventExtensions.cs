@@ -84,5 +84,19 @@ namespace TenantIsolation.Events
         /// Thrown when <paramref name="event"/> is <see langword="null"/>.
         /// </exception>
         public static bool IsTenantDeletedEvent(this TenantEvent @event) => @event is TenantDeletedEvent;
+
+        /// <summary>
+        /// Determines whether the specified <see cref="TenantEvent"/> is critical, i.e. it changes a tenant's access
+        /// or isolation guarantees and should be given priority in logging, alerting, and delivery.
+        /// Critical events are <see cref="TenantSuspendedEvent"/>, <see cref="TenantDeletedEvent"/>,
+        /// and <see cref="DataIsolationPolicyChangedEvent"/>.
+        /// </summary>
+        /// <param name="event">The <see cref="TenantEvent"/> to check.</param>
+        /// <returns>
+        /// <see langword="true"/> if <paramref name="event"/> is a critical event; otherwise, <see langword="false"/>
+        /// (including when <paramref name="event"/> is <see langword="null"/>).
+        /// </returns>
+        public static bool IsCritical(this TenantEvent @event) =>
+            @event is TenantSuspendedEvent or TenantDeletedEvent or DataIsolationPolicyChangedEvent;
     }
 }
