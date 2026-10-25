@@ -50,6 +50,24 @@ public static class OrganizationExtensions
     }
 
     /// <summary>
+    /// Determines whether the organization's tenant has a valid subscription.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Organization"/> carries no subscription data of its own, so the check is delegated to the
+    /// owning <see cref="Tenant"/> via <see cref="Organization.Tenant"/> and <see cref="Tenant.IsSubscriptionValid"/>.
+    /// The <see cref="Organization.Tenant"/> navigation must be loaded; if it is not, the result is <see langword="false"/>.
+    /// </remarks>
+    /// <param name="organization">The organization to evaluate.</param>
+    /// <returns><see langword="true"/> if the tenant's subscription is valid (never expires or has not yet expired); otherwise, <see langword="false"/>.</returns>
+    /// <exception cref="ArgumentNullException">Thrown if <paramref name="organization"/> is <see langword="null"/>.</exception>
+    public static bool HasActiveSubscription(this Organization organization)
+    {
+        ArgumentNullException.ThrowIfNull(organization);
+
+        return organization.Tenant?.IsSubscriptionValid() ?? false;
+    }
+
+    /// <summary>
     /// Gets a display name for the organization, falling back to its identifier when the name is missing.
     /// </summary>
     /// <param name="organization">The organization.</param>
