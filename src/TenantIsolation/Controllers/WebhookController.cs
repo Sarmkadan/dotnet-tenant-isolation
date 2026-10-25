@@ -24,6 +24,9 @@ public class WebhookController : ControllerBase
     private readonly IResponseFormatter _formatter;
     private readonly ILogger<WebhookController> _logger;
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="WebhookController"/> class
+    /// </summary>
     public WebhookController(
         IWebhookHandler webhookHandler,
         IResponseFormatter formatter,
@@ -58,6 +61,9 @@ public class WebhookController : ControllerBase
     /// </summary>
     public string? Secret { get; set; }
 
+    /// <summary>
+    /// Returns a string representation of the controller's current state
+    /// </summary>
     public override string ToString() => $"WebhookController {{ TenantId = {TenantId}, EventType = {EventType}, Url = {Url}, Secret = {Secret}, TenantId = {TenantId}, EventType = {EventType} }}";
 
     /// <summary>
@@ -233,9 +239,24 @@ public class WebhookController : ControllerBase
     /// </summary>
     public class RegisterWebhookRequest
     {
+        /// <summary>
+        /// Tenant identifier
+        /// </summary>
         public string TenantId { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Event type to subscribe to
+        /// </summary>
         public string EventType { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Webhook endpoint URL
+        /// </summary>
         public string Url { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Optional secret for webhook signature verification
+        /// </summary>
         public string? Secret { get; set; }
     }
 }
