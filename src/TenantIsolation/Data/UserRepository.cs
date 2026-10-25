@@ -25,8 +25,8 @@ public class UserRepository : Repository<User>
     {
         ArgumentException.ThrowIfNullOrEmpty(email);
         return await DbSet.FirstOrDefaultAsync(u => u.Email == email &&
-                                                     u.TenantId == tenantId &&
-                                                     !u.IsDeleted);
+                                                    u.TenantId == tenantId &&
+                                                    !u.IsDeleted);
     }
 
     /// <summary>
@@ -36,8 +36,8 @@ public class UserRepository : Repository<User>
     {
         return await DbSet
             .Where(u => u.OrganizationId == organizationId &&
-                       u.IsActive &&
-                       !u.IsDeleted)
+                        u.IsActive &&
+                        !u.IsDeleted)
             .OrderBy(u => u.FirstName)
             .ThenBy(u => u.LastName)
             .ToListAsync();
@@ -51,8 +51,8 @@ public class UserRepository : Repository<User>
         ArgumentException.ThrowIfNullOrEmpty(role);
         return await DbSet
             .Where(u => u.TenantId == tenantId &&
-                       u.Role == role &&
-                       !u.IsDeleted)
+                        u.Role == role &&
+                        !u.IsDeleted)
             .ToListAsync();
     }
 
@@ -63,8 +63,8 @@ public class UserRepository : Repository<User>
     {
         return await DbSet
             .Where(u => u.TenantId == tenantId &&
-                       !u.IsEmailVerified &&
-                       !u.IsDeleted)
+                        !u.IsEmailVerified &&
+                        !u.IsDeleted)
             .ToListAsync();
     }
 
@@ -75,8 +75,8 @@ public class UserRepository : Repository<User>
     {
         return await DbSet
             .Where(u => u.TenantId == tenantId &&
-                       !u.LastLoginAt.HasValue &&
-                       !u.IsDeleted)
+                        !u.LastLoginAt.HasValue &&
+                        !u.IsDeleted)
             .OrderBy(u => u.CreatedAt)
             .ToListAsync();
     }
@@ -88,9 +88,9 @@ public class UserRepository : Repository<User>
     {
         return await DbSet
             .Where(u => u.TenantId == tenantId &&
-                       u.LockedUntil.HasValue &&
-                       u.LockedUntil > DateTime.UtcNow &&
-                       !u.IsDeleted)
+                        u.LockedUntil.HasValue &&
+                        u.LockedUntil > DateTime.UtcNow &&
+                        !u.IsDeleted)
             .ToListAsync();
     }
 
@@ -110,9 +110,9 @@ public class UserRepository : Repository<User>
         var sinceDate = DateTime.UtcNow.AddDays(-days);
         return await DbSet
             .Where(u => u.TenantId == tenantId &&
-                       u.LastLoginAt.HasValue &&
-                       u.LastLoginAt >= sinceDate &&
-                       !u.IsDeleted)
+                        u.LastLoginAt.HasValue &&
+                        u.LastLoginAt >= sinceDate &&
+                        !u.IsDeleted)
             .OrderByDescending(u => u.LastLoginAt)
             .ToListAsync();
     }
@@ -126,10 +126,10 @@ public class UserRepository : Repository<User>
         var searchTerm = query.ToLower();
         return await DbSet
             .Where(u => u.TenantId == tenantId &&
-                       (u.Email.ToLower().Contains(searchTerm) ||
-                        u.FirstName.ToLower().Contains(searchTerm) ||
-                        u.LastName.ToLower().Contains(searchTerm)) &&
-                       !u.IsDeleted)
+                        (u.Email.ToLower().Contains(searchTerm) ||
+                         u.FirstName.ToLower().Contains(searchTerm) ||
+                         u.LastName.ToLower().Contains(searchTerm)) &&
+                        !u.IsDeleted)
             .OrderBy(u => u.FirstName)
             .ThenBy(u => u.LastName)
             .ToListAsync();
@@ -158,9 +158,9 @@ public class UserRepository : Repository<User>
         var threshold = DateTime.UtcNow.AddDays(-maxAgeDays);
         return await DbSet
             .Where(u => u.TenantId == tenantId &&
-                       (!u.LastPasswordChangeAt.HasValue ||
-                        u.LastPasswordChangeAt < threshold) &&
-                       !u.IsDeleted)
+                        (!u.LastPasswordChangeAt.HasValue ||
+                         u.LastPasswordChangeAt < threshold) &&
+                        !u.IsDeleted)
             .ToListAsync();
     }
 
