@@ -55,6 +55,10 @@ public interface IExternalApiClient
 /// </summary>
 public class ExternalApiClient : IExternalApiClient
 {
+    private const string JsonMediaType = "application/json";
+    private const int DefaultMaxRetries = 3;
+    private const int RetryBackoffBase = 2;
+
     private readonly HttpClient _httpClient;
     private readonly ILogger<ExternalApiClient> _logger;
 
@@ -74,7 +78,7 @@ public class ExternalApiClient : IExternalApiClient
     {
         ArgumentNullException.ThrowIfNull(payload);
         var json = System.Text.Json.JsonSerializer.Serialize(payload);
-        var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+        var content = new StringContent(json, System.Text.Encoding.UTF8, JsonMediaType);
         return await MakeRequestAsync<T>(HttpMethod.Post, url, content, headers);
     }
 
@@ -82,7 +86,7 @@ public class ExternalApiClient : IExternalApiClient
     {
         ArgumentNullException.ThrowIfNull(payload);
         var json = System.Text.Json.JsonSerializer.Serialize(payload);
-        var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+        var content = new StringContent(json, System.Text.Encoding.UTF8, JsonMediaType);
         return await MakeRequestAsync<T>(HttpMethod.Put, url, content, headers);
     }
 
@@ -109,7 +113,7 @@ public class ExternalApiClient : IExternalApiClient
         HttpContent? content,
         Dictionary<string, string>? headers,
         int retryCount = 0,
-        int maxRetries = 3)
+        int maxRetries = DefaultMaxRetries)
     {
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
@@ -173,7 +177,7 @@ public class ExternalApiClient : IExternalApiClient
                 _logger.LogWarning(ex, "Transient error in external API call. Retrying ({Attempt}/{MaxRetries})",
                     retryCount + 1, maxRetries);
 
-                await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, retryCount)));
+                await Task.Delay(TimeSpan.FromSeconds(Math.Pow(RetryBackoffBase, retryCount)));
                 return await MakeRequestAsync<T>(method, url, content, headers, retryCount + 1, maxRetries);
             }
 
@@ -218,13 +222,17 @@ public class ExternalApiClient : IExternalApiClient
 /// </summary>
 public static class ExternalApiClientExtensions
 {
+    private const string UserAgentHeaderName = "User-Agent";
+    private const string UserAgentValue = "TenantIsolation/1.0";
+    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
+
     public static IServiceCollection AddExternalApiClient(this IServiceCollection services)
     {
         services.AddHttpClient<IExternalApiClient, ExternalApiClient>()
             .ConfigureHttpClient(client =>
             {
-                client.Timeout = TimeSpan.FromSeconds(30);
-                client.DefaultRequestHeaders.Add("User-Agent", "TenantIsolation/1.0");
+                client.Timeout = DefaultTimeout;
+                client.DefaultRequestHeaders.Add(UserAgentHeaderName, UserAgentValue);
             });
 
         return services;
