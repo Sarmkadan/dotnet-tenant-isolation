@@ -20,6 +20,11 @@ public class RequestLoggingMiddleware
     private readonly RequestDelegate _next;
     private readonly ILogger<RequestLoggingMiddleware> _logger;
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="RequestLoggingMiddleware"/> class
+    /// </summary>
+    /// <param name="next">The next middleware delegate in the request pipeline</param>
+    /// <param name="logger">Logger used to write request and response entries</param>
     public RequestLoggingMiddleware(RequestDelegate next, ILogger<RequestLoggingMiddleware> logger)
     {
         _next = next;
@@ -152,6 +157,12 @@ public class RequestLoggingMiddleware
 /// </summary>
 public static class RequestLoggingMiddlewareExtensions
 {
+    /// <summary>
+    /// Adds <see cref="RequestLoggingMiddleware"/> to the application request pipeline
+    /// </summary>
+    /// <param name="builder">The application builder to add the middleware to</param>
+    /// <returns>The same <see cref="IApplicationBuilder"/> instance so calls can be chained</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="builder"/> is null</exception>
     public static IApplicationBuilder UseRequestLogging(this IApplicationBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
