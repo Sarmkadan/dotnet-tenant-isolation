@@ -50,6 +50,19 @@ namespace TenantIsolation.Integration
         }
 
         /// <summary>
+        /// Determines whether the payload carries a non-blank <c>Signature</c>.
+        /// This only checks presence; it does not verify the signature. Use <see cref="ValidateSignature"/> for that.
+        /// </summary>
+        /// <param name="payload">The webhook payload to inspect.</param>
+        /// <returns><c>true</c> if <c>Signature</c> contains at least one non-whitespace character; otherwise <c>false</c>.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="payload"/> is <c>null</c>.</exception>
+        public static bool HasSignature(this WebhookPayload payload)
+        {
+            ArgumentNullException.ThrowIfNull(payload);
+            return !string.IsNullOrWhiteSpace(payload.Signature);
+        }
+
+        /// <summary>
         /// Serializes the <c>Data</c> property of the payload to a JSON string.
         /// </summary>
         /// <param name="payload">The webhook payload whose data should be serialized.</param>
