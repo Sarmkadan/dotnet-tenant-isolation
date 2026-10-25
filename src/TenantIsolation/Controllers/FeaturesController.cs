@@ -23,7 +23,9 @@ public class FeaturesController : ControllerBase
     public string? FeatureKey { get; set; }
     public bool Enabled { get; set; }
 
-    public override string ToString() => $"FeaturesController {{ Percentage = {Percentage}, Amount = {Amount}, TenantIds = {TenantIds}, FeatureKey = {FeatureKey}, Enabled = {Enabled} }}";
+    public override string ToString() =>
+        $"FeaturesController {{ Percentage = {Percentage}, Amount = {Amount}, TenantIds = {TenantIds}, " +
+        $"FeatureKey = {FeatureKey}, Enabled = {Enabled} }}";
 
     private readonly TenantFeatureService _featureService;
     private readonly ITenantResolutionService _resolutionService;
