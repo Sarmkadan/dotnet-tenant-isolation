@@ -5,7 +5,6 @@
 // CTO & Software Architect
 // =============================================================================
 
-using System.Net;
 using System.Text.Json.Serialization;
 
 namespace TenantIsolation.Formatters;
