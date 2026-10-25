@@ -20,6 +20,30 @@ namespace TenantIsolation.Middleware;
 /// </summary>
 public class ErrorHandlingMiddleware
 {
+    private const string JsonContentType = "application/json";
+
+    private const string TenantNotActiveCode = "TENANT_NOT_ACTIVE";
+    private const string TenantNotFoundCode = "TENANT_NOT_FOUND";
+    private const string TenantIsolationErrorCode = "TENANT_ISOLATION_ERROR";
+    private const string UnauthorizedCode = "UNAUTHORIZED";
+    private const string InvalidArgumentCode = "INVALID_ARGUMENT";
+    private const string InvalidOperationCode = "INVALID_OPERATION";
+    private const string RequestTimeoutCode = "REQUEST_TIMEOUT";
+    private const string InternalServerErrorCode = "INTERNAL_SERVER_ERROR";
+
+    private const string UnauthorizedMessage = "Authentication required to access this resource";
+    private const string RequiredArgumentMessageFormat = "Required argument '{0}' was not provided";
+    private const string RequestTimeoutMessage = "The request took too long to complete. Please try again.";
+    private const string InternalServerErrorMessage = "An unexpected error occurred. Please contact support.";
+
+    private const string UnhandledExceptionLogMessage = "Unhandled exception in request pipeline: {ExceptionType}";
+
+    private const int StatusForbidden = (int)HttpStatusCode.Forbidden;
+    private const int StatusBadRequest = (int)HttpStatusCode.BadRequest;
+    private const int StatusUnauthorized = (int)HttpStatusCode.Unauthorized;
+    private const int StatusRequestTimeout = (int)HttpStatusCode.RequestTimeout;
+    private const int StatusInternalServerError = (int)HttpStatusCode.InternalServerError;
+
     private readonly RequestDelegate _next;
     private readonly ILogger<ErrorHandlingMiddleware> _logger;
 
@@ -52,7 +76,7 @@ public class ErrorHandlingMiddleware
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Unhandled exception in request pipeline: {ExceptionType}", ex.GetType().Name);
+            _logger.LogError(ex, UnhandledExceptionLogMessage, ex.GetType().Name);
             await HandleExceptionAsync(context, ex);
         }
     }
@@ -63,107 +87,107 @@ public class ErrorHandlingMiddleware
     /// </summary>
     private static Task HandleExceptionAsync(HttpContext context, Exception exception)
     {
-        context.Response.ContentType = "application/json";
+        context.Response.ContentType = JsonContentType;
 
         var response = new ErrorResponse();
 
         switch (exception)
         {
             case TenantNotActiveException activeEx:
-                context.Response.StatusCode = (int)HttpStatusCode.Forbidden;
+                context.Response.StatusCode = StatusForbidden;
                 response = new ErrorResponse
                 {
-                    Code = "TENANT_NOT_ACTIVE",
+                    Code = TenantNotActiveCode,
                     Message = activeEx.Message,
-                    StatusCode = 403,
+                    StatusCode = StatusForbidden,
                     TraceId = context.TraceIdentifier
                 };
                 break;
 
             case TenantNotResolvedException tenantEx:
-                context.Response.StatusCode = (int)HttpStatusCode.BadRequest;
+                context.Response.StatusCode = StatusBadRequest;
                 response = new ErrorResponse
                 {
-                    Code = "TENANT_NOT_FOUND",
+                    Code = TenantNotFoundCode,
                     Message = tenantEx.Message,
-                    StatusCode = 400,
+                    StatusCode = StatusBadRequest,
                     TraceId = context.TraceIdentifier
                 };
                 break;
 
             case TenantIsolationException isolationEx:
-                context.Response.StatusCode = (int)HttpStatusCode.BadRequest;
+                context.Response.StatusCode = StatusBadRequest;
                 response = new ErrorResponse
                 {
-                    Code = "TENANT_ISOLATION_ERROR",
+                    Code = TenantIsolationErrorCode,
                     Message = isolationEx.Message,
-                    StatusCode = 400,
+                    StatusCode = StatusBadRequest,
                     TraceId = context.TraceIdentifier
                 };
                 break;
 
             case UnauthorizedAccessException:
-                context.Response.StatusCode = (int)HttpStatusCode.Unauthorized;
+                context.Response.StatusCode = StatusUnauthorized;
                 response = new ErrorResponse
                 {
-                    Code = "UNAUTHORIZED",
-                    Message = "Authentication required to access this resource",
-                    StatusCode = 401,
+                    Code = UnauthorizedCode,
+                    Message = UnauthorizedMessage,
+                    StatusCode = StatusUnauthorized,
                     TraceId = context.TraceIdentifier
                 };
                 break;
 
             case ArgumentNullException argNullEx:
-                context.Response.StatusCode = (int)HttpStatusCode.BadRequest;
+                context.Response.StatusCode = StatusBadRequest;
                 response = new ErrorResponse
                 {
-                    Code = "INVALID_ARGUMENT",
-                    Message = $"Required argument '{argNullEx.ParamName}' was not provided",
-                    StatusCode = 400,
+                    Code = InvalidArgumentCode,
+                    Message = string.Format(RequiredArgumentMessageFormat, argNullEx.ParamName),
+                    StatusCode = StatusBadRequest,
                     TraceId = context.TraceIdentifier
                 };
                 break;
 
             case ArgumentException argEx:
-                context.Response.StatusCode = (int)HttpStatusCode.BadRequest;
+                context.Response.StatusCode = StatusBadRequest;
                 response = new ErrorResponse
                 {
-                    Code = "INVALID_ARGUMENT",
+                    Code = InvalidArgumentCode,
                     Message = argEx.Message,
-                    StatusCode = 400,
+                    StatusCode = StatusBadRequest,
                     TraceId = context.TraceIdentifier
                 };
                 break;
 
             case InvalidOperationException:
-                context.Response.StatusCode = (int)HttpStatusCode.BadRequest;
+                context.Response.StatusCode = StatusBadRequest;
                 response = new ErrorResponse
                 {
-                    Code = "INVALID_OPERATION",
+                    Code = InvalidOperationCode,
                     Message = exception.Message,
-                    StatusCode = 400,
+                    StatusCode = StatusBadRequest,
                     TraceId = context.TraceIdentifier
                 };
                 break;
 
             case TimeoutException:
-                context.Response.StatusCode = (int)HttpStatusCode.RequestTimeout;
+                context.Response.StatusCode = StatusRequestTimeout;
                 response = new ErrorResponse
                 {
-                    Code = "REQUEST_TIMEOUT",
-                    Message = "The request took too long to complete. Please try again.",
-                    StatusCode = 408,
+                    Code = RequestTimeoutCode,
+                    Message = RequestTimeoutMessage,
+                    StatusCode = StatusRequestTimeout,
                     TraceId = context.TraceIdentifier
                 };
                 break;
 
             default:
-                context.Response.StatusCode = (int)HttpStatusCode.InternalServerError;
+                context.Response.StatusCode = StatusInternalServerError;
                 response = new ErrorResponse
                 {
-                    Code = "INTERNAL_SERVER_ERROR",
-                    Message = "An unexpected error occurred. Please contact support.",
-                    StatusCode = 500,
+                    Code = InternalServerErrorCode,
+                    Message = InternalServerErrorMessage,
+                    StatusCode = StatusInternalServerError,
                     TraceId = context.TraceIdentifier,
                     Details = exception.GetType().Name
                 };
