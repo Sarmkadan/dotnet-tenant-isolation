@@ -26,6 +26,12 @@ public class SubscriptionExpirationWorker : BackgroundService
     // Check every 6 hours
     private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(6);
 
+    // Look-ahead window (days) for subscriptions that are about to expire
+    private const int ExpiringSoonWindowDays = 30;
+
+    // Look-ahead window (days) used to fetch subscriptions that have already expired
+    private const int ExpiredWindowDays = 0;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="SubscriptionExpirationWorker"/> class.
     /// </summary>
@@ -76,8 +82,8 @@ public class SubscriptionExpirationWorker : BackgroundService
 
             _logger.LogInformation("Checking for expiring subscriptions");
 
-            // Get subscriptions expiring within 30 days
-            var expiringTenants = await tenantService.GetExpiringSubscriptionsAsync(30);
+            // Get subscriptions expiring within the soon-to-expire window
+            var expiringTenants = await tenantService.GetExpiringSubscriptionsAsync(ExpiringSoonWindowDays);
             if (expiringTenants.Count == 0)
             {
                 _logger.LogDebug("No expiring subscriptions found");
@@ -87,7 +93,7 @@ public class SubscriptionExpirationWorker : BackgroundService
             _logger.LogInformation("Found {Count} tenants with expiring subscriptions", expiringTenants.Count);
 
             // Get subscriptions that have already expired
-            var expiredTenants = await tenantService.GetExpiringSubscriptionsAsync(0);
+            var expiredTenants = await tenantService.GetExpiringSubscriptionsAsync(ExpiredWindowDays);
 
             // Handle expired subscriptions
             foreach (var tenant in expiredTenants)
