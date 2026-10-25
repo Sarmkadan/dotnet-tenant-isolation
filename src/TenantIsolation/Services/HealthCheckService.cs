@@ -66,6 +66,10 @@ public class ComponentHealthInfo
 /// </summary>
 public class HealthReport
 {
+    private const string HealthyMessage = "All systems operational";
+    private const string UnhealthyMessage = "System is unavailable";
+    private const string UnknownStatusMessage = "Unknown status";
+
     /// <summary>
     /// Overall health status of the system
     /// </summary>
@@ -93,10 +97,10 @@ public class HealthReport
     {
         return Status switch
         {
-            HealthStatus.Healthy => "All systems operational",
+            HealthStatus.Healthy => HealthyMessage,
             HealthStatus.Degraded => $"{Components.Values.Count(c => c.Status != HealthStatus.Healthy)} component(s) degraded",
-            HealthStatus.Unhealthy => "System is unavailable",
-            _ => "Unknown status"
+            HealthStatus.Unhealthy => UnhealthyMessage,
+            _ => UnknownStatusMessage
         };
     }
 }
@@ -132,13 +136,28 @@ public interface IHealthCheckService
 /// </summary>
 public class HealthCheckService : IHealthCheckService
 {
+    private const string DatabaseComponentName = "database";
+    private const string CacheComponentName = "cache";
+    private const string EventBusComponentName = "eventbus";
+
+    private const string DatabaseUnreachableMessage = "Cannot connect to database";
+    private const string CacheOperationalMessage = "In-memory cache operational";
+    private const string EventBusOperationalMessage = "Event bus operational";
+    private const string UnknownComponentMessage = "Unknown component";
+
+    private const int SlowDatabaseThresholdMs = 1000;
+    private const int CacheResponseTimeMs = 2;
+    private const int EventBusResponseTimeMs = 1;
+    private const int FailedCheckResponseTimeMs = 0;
+
+    private static readonly TimeSpan ReportCacheExpiry = TimeSpan.FromSeconds(30);
+
     private readonly TenantDbContext _dbContext;
     private readonly ILogger<HealthCheckService> _logger;
     private readonly ConcurrentDictionary<string, ComponentHealthInfo> _componentCache;
 
     private HealthReport? _cachedReport;
     private DateTime _lastCheckTime = DateTime.MinValue;
-    private readonly TimeSpan _cacheExpiry = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="HealthCheckService"/> class
@@ -162,7 +181,7 @@ public class HealthCheckService : IHealthCheckService
     public async Task<HealthReport> PerformHealthCheckAsync()
     {
         // Return cached report if still valid
-        if (_cachedReport != null && DateTime.UtcNow - _lastCheckTime < _cacheExpiry)
+        if (_cachedReport != null && DateTime.UtcNow - _lastCheckTime < ReportCacheExpiry)
         {
             _logger.LogDebug("Returning cached health report");
             return _cachedReport;
@@ -172,30 +191,30 @@ public class HealthCheckService : IHealthCheckService
         var components = new Dictionary<string, ComponentHealthInfo>();
 
         // Check database
-        var dbHealth = await CheckComponentAsync("database");
-        components["database"] = dbHealth;
+        var dbHealth = await CheckComponentAsync(DatabaseComponentName);
+        components[DatabaseComponentName] = dbHealth;
 
         // Check cache (simulated)
         var cacheHealth = new ComponentHealthInfo
         {
-            Name = "cache",
+            Name = CacheComponentName,
             Status = HealthStatus.Healthy,
-            Message = "In-memory cache operational",
-            ResponseTimeMs = 2,
+            Message = CacheOperationalMessage,
+            ResponseTimeMs = CacheResponseTimeMs,
             CheckedAt = DateTime.UtcNow
         };
-        components["cache"] = cacheHealth;
+        components[CacheComponentName] = cacheHealth;
 
         // Check event bus (simulated)
         var eventBusHealth = new ComponentHealthInfo
         {
-            Name = "eventbus",
+            Name = EventBusComponentName,
             Status = HealthStatus.Healthy,
-            Message = "Event bus operational",
-            ResponseTimeMs = 1,
+            Message = EventBusOperationalMessage,
+            ResponseTimeMs = EventBusResponseTimeMs,
             CheckedAt = DateTime.UtcNow
         };
-        components["eventbus"] = eventBusHealth;
+        components[EventBusComponentName] = eventBusHealth;
 
         stopwatch.Stop();
 
@@ -236,14 +255,14 @@ public class HealthCheckService : IHealthCheckService
 
         return componentName.ToLowerInvariant() switch
         {
-            "database" => await CheckDatabaseAsync(),
-            "cache" => CheckCache(),
-            "eventbus" => CheckEventBus(),
+            DatabaseComponentName => await CheckDatabaseAsync(),
+            CacheComponentName => CheckCache(),
+            EventBusComponentName => CheckEventBus(),
             _ => new ComponentHealthInfo
             {
                 Name = componentName,
                 Status = HealthStatus.Unhealthy,
-                Message = "Unknown component"
+                Message = UnknownComponentMessage
             }
         };
     }
@@ -275,9 +294,9 @@ public class HealthCheckService : IHealthCheckService
                 _logger.LogWarning("Database connection check failed");
                 return new ComponentHealthInfo
                 {
-                    Name = "database",
+                    Name = DatabaseComponentName,
                     Status = HealthStatus.Unhealthy,
-                    Message = "Cannot connect to database",
+                    Message = DatabaseUnreachableMessage,
                     ResponseTimeMs = stopwatch.ElapsedMilliseconds
                 };
             }
@@ -287,8 +306,8 @@ public class HealthCheckService : IHealthCheckService
 
             return new ComponentHealthInfo
             {
-                Name = "database",
-                Status = stopwatch.ElapsedMilliseconds > 1000 ? HealthStatus.Degraded : HealthStatus.Healthy,
+                Name = DatabaseComponentName,
+                Status = stopwatch.ElapsedMilliseconds > SlowDatabaseThresholdMs ? HealthStatus.Degraded : HealthStatus.Healthy,
                 Message = $"Database operational. {tenantCount} tenants found.",
                 ResponseTimeMs = stopwatch.ElapsedMilliseconds
             };
@@ -300,7 +319,7 @@ public class HealthCheckService : IHealthCheckService
 
             return new ComponentHealthInfo
             {
-                Name = "database",
+                Name = DatabaseComponentName,
                 Status = HealthStatus.Unhealthy,
                 Message = $"Database check failed: {ex.Message}",
                 ResponseTimeMs = stopwatch.ElapsedMilliseconds
@@ -318,10 +337,10 @@ public class HealthCheckService : IHealthCheckService
             // In a real scenario, you'd test cache operations
             return new ComponentHealthInfo
             {
-                Name = "cache",
+                Name = CacheComponentName,
                 Status = HealthStatus.Healthy,
-                Message = "In-memory cache operational",
-                ResponseTimeMs = 2
+                Message = CacheOperationalMessage,
+                ResponseTimeMs = CacheResponseTimeMs
             };
         }
         catch (Exception ex)
@@ -329,10 +348,10 @@ public class HealthCheckService : IHealthCheckService
             _logger.LogError(ex, "Cache health check failed");
             return new ComponentHealthInfo
             {
-                Name = "cache",
+                Name = CacheComponentName,
                 Status = HealthStatus.Unhealthy,
                 Message = $"Cache check failed: {ex.Message}",
-                ResponseTimeMs = 0
+                ResponseTimeMs = FailedCheckResponseTimeMs
             };
         }
     }
@@ -347,10 +366,10 @@ public class HealthCheckService : IHealthCheckService
             // In a real scenario, you'd test event publishing/subscribing
             return new ComponentHealthInfo
             {
-                Name = "eventbus",
+                Name = EventBusComponentName,
                 Status = HealthStatus.Healthy,
-                Message = "Event bus operational",
-                ResponseTimeMs = 1
+                Message = EventBusOperationalMessage,
+                ResponseTimeMs = EventBusResponseTimeMs
             };
         }
         catch (Exception ex)
@@ -358,10 +377,10 @@ public class HealthCheckService : IHealthCheckService
             _logger.LogError(ex, "Event bus health check failed");
             return new ComponentHealthInfo
             {
-                Name = "eventbus",
+                Name = EventBusComponentName,
                 Status = HealthStatus.Unhealthy,
                 Message = $"Event bus check failed: {ex.Message}",
-                ResponseTimeMs = 0
+                ResponseTimeMs = FailedCheckResponseTimeMs
             };
         }
     }
