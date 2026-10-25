@@ -26,6 +26,9 @@ public class TenantStoreBackgroundReloadService : IHostedService, IAsyncDisposab
         IDynamicTenantStore dynamicTenantStore,
         ILogger<TenantStoreBackgroundReloadService> logger)
     {
+        ArgumentNullException.ThrowIfNull(dynamicTenantStore);
+        ArgumentNullException.ThrowIfNull(logger);
+
         _dynamicTenantStore = dynamicTenantStore;
         _logger = logger;
     }
