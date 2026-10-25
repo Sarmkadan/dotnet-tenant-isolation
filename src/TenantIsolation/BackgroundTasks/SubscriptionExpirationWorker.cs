@@ -35,6 +35,9 @@ public class SubscriptionExpirationWorker : BackgroundService
         IServiceProvider serviceProvider,
         ILogger<SubscriptionExpirationWorker> logger)
     {
+        ArgumentNullException.ThrowIfNull(serviceProvider);
+        ArgumentNullException.ThrowIfNull(logger);
+
         _serviceProvider = serviceProvider;
         _logger = logger;
         _timer = new PeriodicTimer(CheckInterval);
@@ -166,6 +169,8 @@ public static class SubscriptionExpirationWorkerExtensions
     /// <returns>The configured host builder.</returns>
     public static IHostBuilder AddSubscriptionExpirationWorker(this IHostBuilder builder)
     {
+        ArgumentNullException.ThrowIfNull(builder);
+
         return builder.ConfigureServices((context, services) =>
         {
             services.AddHostedService<SubscriptionExpirationWorker>();
