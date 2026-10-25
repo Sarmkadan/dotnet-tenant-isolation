@@ -38,19 +38,22 @@ public interface IHttpClientFactory
 /// </summary>
 public class TenantIsolationHttpClientFactory : IHttpClientFactory
 {
-    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly System.Net.Http.IHttpClientFactory _httpClientFactory;
     private readonly ILogger<TenantIsolationHttpClientFactory> _logger;
     private readonly IHttpContextAccessor _httpContextAccessor;
+    private readonly HttpClientOptions _options;
     private readonly Dictionary<string, HttpClient> _clients = new();
 
     public TenantIsolationHttpClientFactory(
-        IHttpClientFactory httpClientFactory,
+        System.Net.Http.IHttpClientFactory httpClientFactory,
         ILogger<TenantIsolationHttpClientFactory> logger,
-        IHttpContextAccessor httpContextAccessor)
+        IHttpContextAccessor httpContextAccessor,
+        HttpClientOptions options)
     {
         _httpClientFactory = httpClientFactory;
         _logger = logger;
         _httpContextAccessor = httpContextAccessor;
+        _options = options;
     }
 
     public HttpClient CreateClient(string clientName, string? baseUrl = null)
@@ -66,8 +69,8 @@ public class TenantIsolationHttpClientFactory : IHttpClientFactory
         if (_httpContextAccessor.HttpContext?.Items.TryGetValue("CorrelationId", out var correlationId) == true)
             client.DefaultRequestHeaders.Add("X-Correlation-ID", correlationId?.ToString() ?? string.Empty);
 
-        // Set timeout
-        client.Timeout = TimeSpan.FromSeconds(30);
+        // Set timeout from configuration
+        client.Timeout = TimeSpan.FromSeconds(_options.TimeoutSeconds);
 
         if (!string.IsNullOrEmpty(baseUrl))
             client.BaseAddress = new Uri(baseUrl);
@@ -186,8 +189,19 @@ public static class HttpClientExtensions
 /// </summary>
 public static class HttpClientFactoryExtensions
 {
-    public static IServiceCollection AddTenantIsolationHttpClientFactory(this IServiceCollection services)
+    /// <summary>
+    /// Registers the tenant-aware HTTP client factory with optional <see cref="HttpClientOptions"/> configuration
+    /// </summary>
+    /// <param name="services">Service collection</param>
+    /// <param name="configure">Optional options configuration (timeouts, retries, etc.)</param>
+    public static IServiceCollection AddTenantIsolationHttpClientFactory(
+        this IServiceCollection services,
+        Action<HttpClientOptions>? configure = null)
     {
+        var options = new HttpClientOptions();
+        configure?.Invoke(options);
+
+        services.AddSingleton(options);
         services.AddScoped<IHttpClientFactory, TenantIsolationHttpClientFactory>();
         services.AddHttpClient();
         return services;
