@@ -18,11 +18,45 @@ namespace TenantIsolation.Caching;
 /// </summary>
 public interface ICacheProvider
 {
+    /// <summary>
+    /// Gets the cached value for <paramref name="key"/>.
+    /// </summary>
+    /// <typeparam name="T">The expected type of the cached value.</typeparam>
+    /// <param name="key">The cache key.</param>
+    /// <returns>The cached value, or <c>default</c> if the key is missing, expired, or blank.</returns>
     ValueTask<T?> GetAsync<T>(string key);
+
+    /// <summary>
+    /// Stores <paramref name="value"/> under <paramref name="key"/>, replacing any existing entry.
+    /// </summary>
+    /// <typeparam name="T">The type of the value to store.</typeparam>
+    /// <param name="key">The cache key.</param>
+    /// <param name="value">The value to store.</param>
+    /// <param name="expiration">How long the entry remains valid, or <c>null</c> for no expiration.</param>
     ValueTask SetAsync<T>(string key, T value, TimeSpan? expiration = null);
+
+    /// <summary>
+    /// Removes the entry stored under <paramref name="key"/>, if any.
+    /// </summary>
+    /// <param name="key">The cache key.</param>
     ValueTask RemoveAsync(string key);
+
+    /// <summary>
+    /// Determines whether a non-expired entry exists for <paramref name="key"/>.
+    /// </summary>
+    /// <param name="key">The cache key.</param>
+    /// <returns><c>true</c> if a live entry exists; otherwise <c>false</c>.</returns>
     ValueTask<bool> ExistsAsync(string key);
+
+    /// <summary>
+    /// Removes all entries from the cache.
+    /// </summary>
     ValueTask ClearAsync();
+
+    /// <summary>
+    /// Gets the keys of all non-expired entries.
+    /// </summary>
+    /// <returns>A snapshot of the live cache keys.</returns>
     ValueTask<IEnumerable<string>> GetAllKeysAsync();
 }
 
@@ -36,12 +70,17 @@ public class MemoryCacheProvider : ICacheProvider, IDisposable
     private readonly ConcurrentDictionary<string, CacheEntry> _cache;
     private readonly Timer _cleanupTimer;
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MemoryCacheProvider"/> class
+    /// and starts a background timer that removes expired entries every five minutes.
+    /// </summary>
     public MemoryCacheProvider()
     {
         _cache = new ConcurrentDictionary<string, CacheEntry>();
         _cleanupTimer = new Timer(_ => CleanupExpiredEntries(), null, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5));
     }
 
+    /// <inheritdoc />
     public ValueTask<T?> GetAsync<T>(string key)
     {
         if (string.IsNullOrWhiteSpace(key))
@@ -60,6 +99,7 @@ public class MemoryCacheProvider : ICacheProvider, IDisposable
         return ValueTask.FromResult((T?)entry.Value);
     }
 
+    /// <inheritdoc />
     public ValueTask SetAsync<T>(string key, T value, TimeSpan? expiration = null)
     {
         if (string.IsNullOrWhiteSpace(key))
@@ -80,6 +120,7 @@ public class MemoryCacheProvider : ICacheProvider, IDisposable
         return ValueTask.CompletedTask;
     }
 
+    /// <inheritdoc />
     public ValueTask RemoveAsync(string key)
     {
         if (!string.IsNullOrWhiteSpace(key))
@@ -88,6 +129,7 @@ public class MemoryCacheProvider : ICacheProvider, IDisposable
         return ValueTask.CompletedTask;
     }
 
+    /// <inheritdoc />
     public ValueTask<bool> ExistsAsync(string key)
     {
         if (string.IsNullOrWhiteSpace(key))
@@ -105,12 +147,14 @@ public class MemoryCacheProvider : ICacheProvider, IDisposable
         return ValueTask.FromResult(true);
     }
 
+    /// <inheritdoc />
     public ValueTask ClearAsync()
     {
         _cache.Clear();
         return ValueTask.CompletedTask;
     }
 
+    /// <inheritdoc />
     public ValueTask<IEnumerable<string>> GetAllKeysAsync()
     {
         var keys = _cache
@@ -121,6 +165,9 @@ public class MemoryCacheProvider : ICacheProvider, IDisposable
         return ValueTask.FromResult<IEnumerable<string>>(keys);
     }
 
+    /// <summary>
+    /// Removes every entry whose expiration time has passed. Invoked by the cleanup timer.
+    /// </summary>
     private void CleanupExpiredEntries()
     {
         // ConcurrentDictionary is thread-safe; no lock needed for the scan.
@@ -131,19 +178,47 @@ public class MemoryCacheProvider : ICacheProvider, IDisposable
         }
     }
 
+    /// <summary>
+    /// Stops the background cleanup timer. Cached entries are not cleared.
+    /// </summary>
     public void Dispose()
     {
         _cleanupTimer?.Dispose();
     }
 
+    /// <summary>
+    /// A single cached item together with its timestamps and optional expiration.
+    /// </summary>
     private class CacheEntry
     {
+        /// <summary>
+        /// Gets or sets the cache key this entry is stored under.
+        /// </summary>
         public required string Key { get; set; }
+
+        /// <summary>
+        /// Gets or sets the cached value.
+        /// </summary>
         public object? Value { get; set; }
+
+        /// <summary>
+        /// Gets or sets the UTC time the entry was created.
+        /// </summary>
         public DateTime CreatedTime { get; set; }
+
+        /// <summary>
+        /// Gets or sets the UTC time the entry was last read.
+        /// </summary>
         public DateTime LastAccessTime { get; set; }
+
+        /// <summary>
+        /// Gets or sets the UTC time after which the entry expires, or <c>null</c> for no expiration.
+        /// </summary>
         public DateTime? ExpirationTime { get; set; }
 
+        /// <summary>
+        /// Gets a value indicating whether the entry's expiration time has passed.
+        /// </summary>
         public bool IsExpired => ExpirationTime.HasValue && DateTime.UtcNow > ExpirationTime.Value;
     }
 }
@@ -157,12 +232,21 @@ public class CacheKeyBuilder
     private readonly string _prefix;
     private readonly List<string> _segments;
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="CacheKeyBuilder"/> class.
+    /// </summary>
+    /// <param name="prefix">The leading segment of every generated key. Defaults to <c>cache</c>.</param>
     public CacheKeyBuilder(string prefix = "cache")
     {
         _prefix = prefix;
         _segments = new List<string>();
     }
 
+    /// <summary>
+    /// Appends a segment to the key. Null, empty, or whitespace segments are ignored.
+    /// </summary>
+    /// <param name="segment">The segment to append.</param>
+    /// <returns>This builder, for chaining.</returns>
     public CacheKeyBuilder Add(string? segment)
     {
         if (!string.IsNullOrWhiteSpace(segment))
@@ -180,6 +264,11 @@ public class CacheKeyBuilder
         return this;
     }
 
+    /// <summary>
+    /// Appends a <c>user:{userId}</c> segment to the key. Null, empty, or whitespace IDs are ignored.
+    /// </summary>
+    /// <param name="userId">The user identifier to include in the key.</param>
+    /// <returns>This builder, for chaining.</returns>
     public CacheKeyBuilder WithUser(string? userId)
     {
         if (!string.IsNullOrWhiteSpace(userId))
