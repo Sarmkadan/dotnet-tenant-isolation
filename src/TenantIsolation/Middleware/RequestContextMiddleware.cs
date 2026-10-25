@@ -19,6 +19,11 @@ public class RequestContextMiddleware
     private readonly RequestDelegate _next;
     private readonly ILogger<RequestContextMiddleware> _logger;
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="RequestContextMiddleware"/> class
+    /// </summary>
+    /// <param name="next">The next middleware in the request pipeline</param>
+    /// <param name="logger">Logger used to record request start, completion and failure</param>
     public RequestContextMiddleware(RequestDelegate next, ILogger<RequestContextMiddleware> logger)
     {
         _next = next;
@@ -127,11 +132,34 @@ public class RequestContextMiddleware
 /// </summary>
 public interface IRequestContext
 {
+    /// <summary>
+    /// Correlation ID of the current request, or an empty string when no request is active
+    /// </summary>
     string CorrelationId { get; }
+
+    /// <summary>
+    /// Resolved tenant ID of the current request, or <c>null</c> when no tenant was resolved
+    /// </summary>
     string? TenantId { get; }
+
+    /// <summary>
+    /// ID of the authenticated user (<c>sub</c> or <c>nameid</c> claim), or <c>null</c> when anonymous
+    /// </summary>
     string? UserId { get; }
+
+    /// <summary>
+    /// UTC time at which the current request started
+    /// </summary>
     DateTime RequestStartTime { get; }
+
+    /// <summary>
+    /// Path of the current request, or an empty string when no request is active
+    /// </summary>
     string Path { get; }
+
+    /// <summary>
+    /// HTTP method of the current request, or an empty string when no request is active
+    /// </summary>
     string Method { get; }
 }
 
@@ -142,15 +170,30 @@ public class RequestContext : IRequestContext
 {
     private readonly HttpContext? _httpContext;
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="RequestContext"/> class
+    /// </summary>
+    /// <param name="contextAccessor">Accessor used to capture the current <see cref="HttpContext"/></param>
     public RequestContext(IHttpContextAccessor contextAccessor)
     {
         _httpContext = contextAccessor.HttpContext;
     }
 
+    /// <inheritdoc />
     public string CorrelationId => _httpContext?.Items["CorrelationId"]?.ToString() ?? string.Empty;
+
+    /// <inheritdoc />
     public string? TenantId => _httpContext?.Items["TenantId"]?.ToString();
+
+    /// <inheritdoc />
     public string? UserId => _httpContext?.Items["UserId"]?.ToString();
+
+    /// <inheritdoc />
     public DateTime RequestStartTime => _httpContext?.Items["RequestStartTime"] as DateTime? ?? DateTime.UtcNow;
+
+    /// <inheritdoc />
     public string Path => _httpContext?.Items["RequestPath"]?.ToString() ?? string.Empty;
+
+    /// <inheritdoc />
     public string Method => _httpContext?.Items["RequestMethod"]?.ToString() ?? string.Empty;
 }
