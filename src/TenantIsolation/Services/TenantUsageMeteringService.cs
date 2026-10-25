@@ -50,6 +50,12 @@ public interface ITenantUsageMeteringService
 /// </summary>
 public sealed class TenantUsageMeteringService : ITenantUsageMeteringService
 {
+    /// <summary>Units recorded by <see cref="RecordUsageAsync"/> when no amount is supplied.</summary>
+    private const long DefaultUsageAmount = 1;
+
+    /// <summary>Usage percentage at or above which a quota-approaching warning is logged.</summary>
+    private const int ApproachingLimitThresholdPercent = 80;
+
     private readonly ConcurrentDictionary<string, TenantUsageRecord> _store = new();
     private readonly ILogger<TenantUsageMeteringService> _logger;
     private readonly ConfigurationService _configurationService;
@@ -63,7 +69,7 @@ public sealed class TenantUsageMeteringService : ITenantUsageMeteringService
 
     /// <inheritdoc/>
     public Task<TenantUsageRecord> RecordUsageAsync(
-        Guid tenantId, string metricKey, long amount = 1, CancellationToken cancellationToken = default)
+        Guid tenantId, string metricKey, long amount = DefaultUsageAmount, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(nameof(cancellationToken));
         ArgumentException.ThrowIfNullOrEmpty(nameof(metricKey));
@@ -100,7 +106,7 @@ public sealed class TenantUsageMeteringService : ITenantUsageMeteringService
             _logger.LogWarning(
                 "Quota exceeded: tenant={TenantId} metric={MetricKey} current={Current} limit={Limit}",
                 tenantId, metricKey, record.CurrentValue, record.QuotaLimit);
-        else if (record.IsApproachingLimit())
+        else if (record.IsApproachingLimit(ApproachingLimitThresholdPercent))
             _logger.LogWarning(
                 "Approaching quota limit: tenant={TenantId} metric={MetricKey} usage={Pct:F1}%",
                 tenantId, metricKey, record.UsagePercentage);
