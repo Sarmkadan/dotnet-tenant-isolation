@@ -13,6 +13,9 @@ namespace TenantIsolation.Events;
 /// <summary>
 /// Event handler delegate
 /// </summary>
+/// <typeparam name="TEvent">The tenant event type handled by the delegate</typeparam>
+/// <param name="event">The event to handle</param>
+/// <returns>A task that completes when the handler has finished processing the event</returns>
 public delegate Task EventHandlerDelegate<in TEvent>(TEvent @event) where TEvent : TenantEvent;
 
 /// <summary>
@@ -42,9 +45,11 @@ public interface IDeadLetterSink
     /// <summary>
     /// Handle an event whose delivery to a specific handler permanently failed
     /// </summary>
+    /// <typeparam name="TEvent">The tenant event type that could not be delivered</typeparam>
     /// <param name="event">The event that could not be delivered</param>
     /// <param name="handlerName">Name of the handler that failed to process the event</param>
     /// <param name="exception">The last exception thrown by the handler</param>
+    /// <returns>A task that completes when the failed event has been handled</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="event"/>, <paramref name="handlerName"/>, or <paramref name="exception"/> is null</exception>
     Task HandleAsync<TEvent>(TEvent @event, string handlerName, Exception exception) where TEvent : TenantEvent;
 }
@@ -71,9 +76,11 @@ public sealed class LoggingDeadLetterSink : IDeadLetterSink
     /// <summary>
     /// Logs the event, handler name, and terminal exception at error level
     /// </summary>
+    /// <typeparam name="TEvent">The tenant event type that could not be delivered</typeparam>
     /// <param name="event">The event that could not be delivered</param>
     /// <param name="handlerName">Name of the handler that failed to process the event</param>
     /// <param name="exception">The last exception thrown by the handler</param>
+    /// <returns>A completed task, since logging is synchronous</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="event"/>, <paramref name="handlerName"/>, or <paramref name="exception"/> is null</exception>
     public Task HandleAsync<TEvent>(TEvent @event, string handlerName, Exception exception) where TEvent : TenantEvent
     {
@@ -97,23 +104,32 @@ public interface IEventBus
     /// <summary>
     /// Subscribe to events of specific type
     /// </summary>
+    /// <typeparam name="TEvent">The tenant event type to subscribe to</typeparam>
+    /// <param name="handler">The handler invoked when an event of type <typeparamref name="TEvent"/> is published</param>
     void Subscribe<TEvent>(Func<TEvent, Task> handler) where TEvent : TenantEvent;
 
     /// <summary>
     /// Unsubscribe from events
     /// </summary>
+    /// <typeparam name="TEvent">The tenant event type to unsubscribe from</typeparam>
+    /// <param name="handler">The handler to remove; no action is taken if it is not registered</param>
     void Unsubscribe<TEvent>(Func<TEvent, Task> handler) where TEvent : TenantEvent;
 
     /// <summary>
     /// Publish event to all subscribers
     /// Supports covariant dispatch - events are delivered to handlers registered for base types
     /// </summary>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="@event"/> is null.</exception>
+    /// <typeparam name="TEvent">The tenant event type being published</typeparam>
+    /// <param name="event">The event to deliver to subscribers</param>
+    /// <returns>A task that completes when all subscribers have been invoked</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="event"/> is null.</exception>
     Task PublishAsync<TEvent>(TEvent @event) where TEvent : TenantEvent;
 
     /// <summary>
     /// Get count of subscribers for event type
     /// </summary>
+    /// <typeparam name="TEvent">The tenant event type to count subscribers for</typeparam>
+    /// <returns>The number of handlers registered for exactly <typeparamref name="TEvent"/></returns>
     int GetSubscriberCount<TEvent>() where TEvent : TenantEvent;
 }
 
@@ -137,8 +153,8 @@ public class EventBus : IEventBus
     /// Optional retry/backoff configuration. When null, default <see cref="PublisherResilienceOptions"/> values are used
     /// </param>
     /// <param name="deadLetterSink">
-    /// Optional sink invoked once a handler exhausts its retries. When null, a <see cref="LoggingDeadLetterSink"/> backed by <paramref name="logger"/>'s logger factory is not available,
-    /// so a minimal internal fallback that logs through <paramref name="logger"/> is used instead
+    /// Optional sink invoked once a handler exhausts its retries. When null, a minimal internal fallback that logs
+    /// through <paramref name="logger"/> is used instead, so retry exhaustion is never silently swallowed
     /// </param>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="logger"/> is null</exception>
     public EventBus(
@@ -153,15 +169,27 @@ public class EventBus : IEventBus
     }
 
     /// <summary>
-    /// Minimal dead-letter sink used when no <see cref="IDeadLetterSink"/> is registered in DI,
+    /// Minimal dead-letter sink used when no <see cref="IDeadLetterSink"/> is supplied to the constructor,
     /// so retry exhaustion is never silently swallowed
     /// </summary>
     private sealed class FallbackDeadLetterSink : IDeadLetterSink
     {
         private readonly ILogger _logger;
 
+        /// <summary>
+        /// Initializes a new instance of <see cref="FallbackDeadLetterSink"/>
+        /// </summary>
+        /// <param name="logger">Logger used to record dead-lettered events</param>
         public FallbackDeadLetterSink(ILogger logger) => _logger = logger;
 
+        /// <summary>
+        /// Logs the event, handler name, and terminal exception at error level
+        /// </summary>
+        /// <typeparam name="TEvent">The tenant event type that could not be delivered</typeparam>
+        /// <param name="event">The event that could not be delivered</param>
+        /// <param name="handlerName">Name of the handler that failed to process the event</param>
+        /// <param name="exception">The last exception thrown by the handler</param>
+        /// <returns>A completed task, since logging is synchronous</returns>
         public Task HandleAsync<TEvent>(TEvent @event, string handlerName, Exception exception) where TEvent : TenantEvent
         {
             ArgumentNullException.ThrowIfNull(@event);
@@ -180,6 +208,9 @@ public class EventBus : IEventBus
     /// Subscribe to events of specific type
     /// Multiple handlers can subscribe to same event type
     /// </summary>
+    /// <typeparam name="TEvent">The tenant event type to subscribe to</typeparam>
+    /// <param name="handler">The handler invoked when an event of type <typeparamref name="TEvent"/> is published</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="handler"/> is null</exception>
     public void Subscribe<TEvent>(Func<TEvent, Task> handler) where TEvent : TenantEvent
     {
         ArgumentNullException.ThrowIfNull(handler);
@@ -199,6 +230,9 @@ public class EventBus : IEventBus
     /// <summary>
     /// Unsubscribe from events
     /// </summary>
+    /// <typeparam name="TEvent">The tenant event type to unsubscribe from</typeparam>
+    /// <param name="handler">The handler to remove; no action is taken if it is not registered</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="handler"/> is null</exception>
     public void Unsubscribe<TEvent>(Func<TEvent, Task> handler) where TEvent : TenantEvent
     {
         ArgumentNullException.ThrowIfNull(handler);
@@ -220,7 +254,10 @@ public class EventBus : IEventBus
     /// Executes handlers sequentially, collecting any exceptions
     /// Supports covariant dispatch - events are delivered to handlers registered for base types
     /// </summary>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="@event"/> is null.</exception>
+    /// <typeparam name="TEvent">The tenant event type being published</typeparam>
+    /// <param name="event">The event to deliver to subscribers</param>
+    /// <returns>A task that completes when all subscribers have been invoked</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="event"/> is null.</exception>
     public async Task PublishAsync<TEvent>(TEvent @event) where TEvent : TenantEvent
     {
         ArgumentNullException.ThrowIfNull(@event);
@@ -342,6 +379,8 @@ public class EventBus : IEventBus
     /// <summary>
     /// Get count of subscribers for event type
     /// </summary>
+    /// <typeparam name="TEvent">The tenant event type to count subscribers for</typeparam>
+    /// <returns>The number of handlers registered for exactly <typeparamref name="TEvent"/></returns>
     public int GetSubscriberCount<TEvent>() where TEvent : TenantEvent
     {
         lock (_lockObject)
@@ -354,6 +393,7 @@ public class EventBus : IEventBus
     /// <summary>
     /// Clear all subscriptions (useful for testing)
     /// </summary>
+    /// <remarks>Removes handlers for every event type; subsequent publishes deliver to no handlers until new subscriptions are added</remarks>
     public void ClearSubscriptions()
     {
         lock (_lockObject)
@@ -373,6 +413,9 @@ public static class EventBusExtensions
     /// Register event bus and event publisher in DI container
     /// Uses the default EventPublisher implementation
     /// </summary>
+    /// <param name="services">The service collection to register the event bus services into</param>
+    /// <returns>The same <paramref name="services"/> instance, for chaining</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="services"/> is null</exception>
     public static IServiceCollection AddEventBus(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
