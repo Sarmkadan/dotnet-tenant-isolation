@@ -34,6 +34,12 @@ public class RateLimitingMiddleware
     private const string JsonContentType = "application/json";
     private const string RateLimitExceededCode = "RATE_LIMIT_EXCEEDED";
     private const int BucketCleanupThreshold = 1_000;
+    private const int RateLimitWindowMinutes = 1;
+    private const string RoundTripDateTimeFormat = "O";
+    private const string RateLimitExceededMessage = "Too many requests. Please try again later.";
+    private const string RequestReceivedLogMessage = "InvokeAsync called with {ContextPath}";
+    private const string RequestFinishedLogMessage = "InvokeAsync finished for {ContextPath}";
+    private const string RateLimitExceededLogMessage = "Rate limit exceeded for {Key}. Requests: {Requests}, Limit: {Limit}";
 
     /// <summary>
     /// Initializes a new instance of the <see cref="RateLimitingMiddleware"/> class.
@@ -54,7 +60,7 @@ public class RateLimitingMiddleware
     /// </summary>
     public async Task InvokeAsync(HttpContext context)
     {
-        _logger.LogInformation("InvokeAsync called with {ContextPath}", context.Request.Path);
+        _logger.LogInformation(RequestReceivedLogMessage, context.Request.Path);
 
         // Skip rate limiting for health check endpoints
         if (context.Request.Path.StartsWithSegments(HealthPath))
@@ -73,14 +79,14 @@ public class RateLimitingMiddleware
         // Check if rate limit exceeded
         if (!bucket.TryConsumeToken())
         {
-            _logger.LogWarning("Rate limit exceeded for {Key}. Requests: {Requests}, Limit: {Limit}",
+            _logger.LogWarning(RateLimitExceededLogMessage,
                 key, bucket.RequestCount, _options.RequestsPerMinute);
 
             context.Response.StatusCode = (int)HttpStatusCode.TooManyRequests;
             context.Response.Headers[RetryAfterHeader] = _options.RetryAfterSeconds.ToString();
             context.Response.ContentType = JsonContentType;
 
-            var errorMessage = new { code = RateLimitExceededCode, message = "Too many requests. Please try again later." };
+            var errorMessage = new { code = RateLimitExceededCode, message = RateLimitExceededMessage };
             var json = System.Text.Json.JsonSerializer.Serialize(errorMessage);
             await context.Response.WriteAsync(json);
             return;
@@ -91,11 +97,11 @@ public class RateLimitingMiddleware
         {
             context.Response.Headers[RateLimitLimitHeader] = _options.RequestsPerMinute.ToString();
             context.Response.Headers[RateLimitRemainingHeader] = bucket.RemainingTokens.ToString();
-            context.Response.Headers[RateLimitResetHeader] = bucket.ResetTime.ToString("O");
+            context.Response.Headers[RateLimitResetHeader] = bucket.ResetTime.ToString(RoundTripDateTimeFormat);
         }
 
         await _next(context);
-        _logger.LogInformation("InvokeAsync finished for {ContextPath}", context.Request.Path);
+        _logger.LogInformation(RequestFinishedLogMessage, context.Request.Path);
     }
 
     private void CleanupExpiredBuckets()
@@ -144,7 +150,7 @@ public class RateLimitingMiddleware
         {
             _maxRequests = maxRequests;
             _requestTimestamps = new Queue<DateTime>();
-            ResetTime = DateTime.UtcNow.AddMinutes(1);
+            ResetTime = DateTime.UtcNow.AddMinutes(RateLimitWindowMinutes);
         }
 
         /// <summary>
@@ -156,7 +162,7 @@ public class RateLimitingMiddleware
             lock (_lockObject)
             {
                 var now = DateTime.UtcNow;
-                var windowStart = now.AddMinutes(-1);
+                var windowStart = now.AddMinutes(-RateLimitWindowMinutes);
 
                 // Remove requests outside the window
                 while (_requestTimestamps.Count > 0 && _requestTimestamps.Peek() < windowStart)
@@ -166,7 +172,7 @@ public class RateLimitingMiddleware
                 if (_requestTimestamps.Count < _maxRequests)
                 {
                     _requestTimestamps.Enqueue(now);
-                    ResetTime = now.AddMinutes(1);
+                    ResetTime = now.AddMinutes(RateLimitWindowMinutes);
                     return true;
                 }
 
@@ -181,15 +187,18 @@ public class RateLimitingMiddleware
 /// </summary>
 public class RateLimitOptions
 {
+    private const int DefaultRequestsPerMinute = 60;
+    private const int DefaultRetryAfterSeconds = 60;
+
     /// <summary>
     /// Maximum requests per minute per tenant/IP
     /// </summary>
-    public int RequestsPerMinute { get; set; } = 60;
+    public int RequestsPerMinute { get; set; } = DefaultRequestsPerMinute;
 
     /// <summary>
     /// Seconds to wait before retry (sent in Retry-After header)
     /// </summary>
-    public int RetryAfterSeconds { get; set; } = 60;
+    public int RetryAfterSeconds { get; set; } = DefaultRetryAfterSeconds;
 
     /// <summary>
     /// Whether to enable rate limiting
