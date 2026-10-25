@@ -3,7 +3,7 @@
 // =============================================================================
 // Author: Vladyslav Zaiets | https://sarmkadan.com
 // CTO & Software Architect
-// =====================================================================
+// =============================================================================
 
 using Microsoft.AspNetCore.Mvc;
 using TenantIsolation.Models;
@@ -23,7 +23,9 @@ public class TenantApiController : ControllerBase
     public string AdminEmail { get; set; } = string.Empty;
     public string? Reason { get; set; }
 
-    public override string ToString() => $"TenantApiController {{ Name = {Name}, Slug = {Slug}, AdminEmail = {AdminEmail}, Reason = {Reason} }}";
+    public override string ToString() =>
+        $"TenantApiController {{ Name = {Name}, Slug = {Slug}, AdminEmail = {AdminEmail}, " +
+        $"Reason = {Reason} }}";
 
     private readonly TenantService _tenantService;
     private readonly ITenantResolutionService _resolutionService;
@@ -210,7 +212,9 @@ public class TenantApiController : ControllerBase
         {
             var tenant = _resolutionService.GetCurrentTenant();
             if (tenant == null)
+            {
                 return NotFound(new { error = "No tenant in context" });
+            }
 
             return Ok(tenant);
         }
