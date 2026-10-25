@@ -39,7 +39,6 @@ public static class ValidationUtility
     /// </summary>
     public static bool IsValidEmail(string email)
     {
-        
         if (string.IsNullOrWhiteSpace(email))
             return false;
 
