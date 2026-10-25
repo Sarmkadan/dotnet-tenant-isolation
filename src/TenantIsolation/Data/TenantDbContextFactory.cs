@@ -28,6 +28,14 @@ public class TenantDbContextFactory : ITenantDbContextFactory<TenantDbContext>
     private readonly IOptions<TenantIsolationOptions> _tenantIsolationOptions;
     private readonly DbContextOptions<TenantDbContext> _masterDbContextOptions; // Base options without tenant-specifics
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="TenantDbContextFactory"/> class.
+    /// </summary>
+    /// <param name="httpContextAccessor">Accessor used to reach the current HTTP context.</param>
+    /// <param name="logger">Logger for factory diagnostics.</param>
+    /// <param name="tenantResolutionService">Service that provides the currently resolved tenant.</param>
+    /// <param name="tenantIsolationOptions">Tenant isolation configuration options.</param>
+    /// <param name="masterDbContextOptions">Base <see cref="DbContextOptions{TContext}"/> without tenant-specific settings.</param>
     public TenantDbContextFactory(
         IHttpContextAccessor httpContextAccessor,
         ILogger<TenantDbContextFactory> logger,
