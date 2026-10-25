@@ -26,6 +26,9 @@ public class RequestContextMiddleware
     /// <param name="logger">Logger used to record request start, completion and failure</param>
     public RequestContextMiddleware(RequestDelegate next, ILogger<RequestContextMiddleware> logger)
     {
+        ArgumentNullException.ThrowIfNull(next);
+        ArgumentNullException.ThrowIfNull(logger);
+
         _next = next;
         _logger = logger;
     }
@@ -35,6 +38,8 @@ public class RequestContextMiddleware
     /// </summary>
     public async Task InvokeAsync(HttpContext context)
     {
+        ArgumentNullException.ThrowIfNull(context);
+
         // Set or use existing correlation ID for distributed tracing
         var correlationId = context.Request.Headers.ContainsKey("X-Correlation-ID")
             ? context.Request.Headers["X-Correlation-ID"].ToString()
@@ -176,6 +181,8 @@ public class RequestContext : IRequestContext
     /// <param name="contextAccessor">Accessor used to capture the current <see cref="HttpContext"/></param>
     public RequestContext(IHttpContextAccessor contextAccessor)
     {
+        ArgumentNullException.ThrowIfNull(contextAccessor);
+
         _httpContext = contextAccessor.HttpContext;
     }
 
