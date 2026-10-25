@@ -112,6 +112,10 @@ public class TenantFeature
     /// <summary>
     /// Check if feature is available for tenant
     /// </summary>
+    /// <returns>
+    /// <c>true</c> if the feature is enabled, has started, is not deprecated and passes the rollout check; otherwise <c>false</c>.
+    /// Note that rollouts below 100% are evaluated randomly on each call.
+    /// </returns>
     public bool IsAvailable()
     {
         if (!IsEnabled)
@@ -132,6 +136,7 @@ public class TenantFeature
     /// <summary>
     /// Check if usage limit exceeded
     /// </summary>
+    /// <returns><c>true</c> if <see cref="UsageLimit"/> is set and <see cref="CurrentUsage"/> has reached it; otherwise <c>false</c>.</returns>
     public bool IsUsageLimitExceeded()
     {
         if (!UsageLimit.HasValue)
@@ -143,6 +148,10 @@ public class TenantFeature
     /// <summary>
     /// Check if feature can be used
     /// </summary>
+    /// <param name="errorMessage">
+    /// When the method returns <c>false</c>, a message describing why the feature cannot be used; otherwise <c>null</c>.
+    /// </param>
+    /// <returns><c>true</c> if the feature is available and its usage limit has not been reached; otherwise <c>false</c>.</returns>
     public bool CanUseFeature(out string? errorMessage)
     {
         errorMessage = null;
@@ -170,6 +179,7 @@ public class TenantFeature
     /// <summary>
     /// Record feature usage
     /// </summary>
+    /// <param name="amount">The amount to add to <see cref="CurrentUsage"/>. Defaults to 1.</param>
     public void RecordUsage(long amount = 1)
     {
         CurrentUsage += amount;
@@ -188,6 +198,9 @@ public class TenantFeature
     /// <summary>
     /// Get feature status
     /// </summary>
+    /// <returns>
+    /// One of "Deprecated", "Disabled", "Pending", "Beta (N%)" or "Active", evaluated in that order.
+    /// </returns>
     public string GetStatus()
     {
         if (DeprecatedAt.HasValue && DeprecatedAt <= DateTime.UtcNow)
