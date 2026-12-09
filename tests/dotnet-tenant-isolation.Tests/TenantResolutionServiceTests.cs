@@ -1025,4 +1025,73 @@ public class TenantResolutionServiceTests
     }
 
     #endregion
+
+    #region Log redaction tests
+
+    /// <summary>
+    /// Minimal logger that records every formatted message and its structured state so tests
+    /// can assert on what actually reaches the log output.
+    /// </summary>
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<string> Output { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Output.Add($"{logLevel}: {formatter(state, exception)}");
+            if (state is IEnumerable<KeyValuePair<string, object?>> pairs)
+            {
+                Output.AddRange(pairs.Select(p => $"{p.Key}={p.Value}"));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Tests that client-controlled header, host, query and route values containing CR/LF
+    /// never reach the log output when resolution fails.
+    /// </summary>
+    [Fact]
+    public async Task ResolveTenantAsync_WithCrLfInClientValues_DoesNotWriteThemToLogs()
+    {
+        // Arrange
+        const string injected = "evil\r\n2026-01-01 FAKE ENTRY";
+        var logger = new CapturingLogger<TenantResolutionService>();
+        var httpContext = CreateHttpContext();
+        httpContext.Request.Headers[TenantConstants.TenantIdHeader] = injected;
+        httpContext.Request.Headers[TenantConstants.TenantSlugHeader] = injected;
+        httpContext.Request.Host = new HostString("evil-tenant.example.com");
+        httpContext.Request.QueryString = new QueryString("?tenantSlug=" + Uri.EscapeDataString(injected));
+        SetRouteValue(httpContext, TenantConstants.TenantSlugRouteParameter, injected);
+
+        _mockTenantStore.Setup(s => s.GetAllActiveTenantsAsync()).ReturnsAsync(new List<Tenant>());
+
+        _mockOptions.Setup(x => x.Value).Returns(new TenantResolutionOptions
+        {
+            ResolutionStrategies = new List<TenantResolutionStrategy>
+            {
+                TenantResolutionStrategy.Header,
+                TenantResolutionStrategy.QueryString,
+                TenantResolutionStrategy.Route,
+                TenantResolutionStrategy.Subdomain
+            }
+        });
+        var sut = new TenantResolutionService(
+            _mockHttpContextAccessor.Object, _mockTenantStore.Object, logger, _mockOptions.Object);
+
+        // Act
+        await Assert.ThrowsAsync<TenantNotResolvedException>(() => sut.ResolveTenantAsync());
+
+        // Assert
+        logger.Output.Should().NotBeEmpty();
+        logger.Output.Should().NotContain(line => line.Contains("evil") || line.Contains("FAKE ENTRY"));
+        logger.Output.Should().NotContain(line => line.Contains('\r') || line.Contains('\n'));
+        logger.Output.Should().OnlyContain(line => !line.StartsWith("Warning") && !line.StartsWith("Error"));
+    }
+
+    #endregion
 }

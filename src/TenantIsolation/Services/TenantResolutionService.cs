@@ -55,9 +55,7 @@ public class TenantResolutionService : ITenantResolutionService
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _options.Validate();
 
-        _logger.LogDebug("TenantResolutionService initialized with {Count} strategies: {Strategies}",
-            _options.ResolutionStrategies.Count,
-            string.Join(", ", _options.ResolutionStrategies));
+        TenantResolutionServiceLog.Initialized(_logger, _options.ResolutionStrategies.Count, string.Join(", ", _options.ResolutionStrategies));
     }
 
     /// <summary>
@@ -87,7 +85,7 @@ public class TenantResolutionService : ITenantResolutionService
                 var dt = await _dynamicTenantStore.GetTenantByIdAsync(_options.DefaultTenantId.Value);
                 if (dt != null) return new TenantResolutionResult(dt, TenantResolutionStrategy.Default);
             }
-            _logger.LogError("HTTP context not available");
+            TenantResolutionServiceLog.HttpContextUnavailable(_logger);
             throw new TenantNotResolvedException("HTTP context not available");
         }
 
@@ -137,13 +135,13 @@ public class TenantResolutionService : ITenantResolutionService
                         tenant = await ResolveTenantFromDefaultAsync(httpContext);
                         break;
                     default:
-                        _logger.LogWarning("Unknown tenant resolution strategy: {Strategy}", strategy);
+                        TenantResolutionServiceLog.UnknownStrategy(_logger, strategy);
                         continue;
                 }
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error resolving tenant using strategy {Strategy}", strategy);
+                TenantResolutionServiceLog.StrategyFailed(_logger, ex, strategy);
                 continue;
             }
 
@@ -152,7 +150,7 @@ public class TenantResolutionService : ITenantResolutionService
                 // Validate tenant is active
                 if (tenant.Status != TenantStatus.Active)
                 {
-                    _logger.LogWarning("Tenant {TenantId} is not active (status: {Status})", tenant.Id, tenant.Status);
+                    TenantResolutionServiceLog.TenantNotActive(_logger, tenant.Id, tenant.Status);
                     throw new TenantNotActiveException(tenant.Id, $"Tenant is {tenant.Status}");
                 }
 
@@ -166,14 +164,7 @@ public class TenantResolutionService : ITenantResolutionService
             }
         }
 
-        TenantResolutionServiceLog.ResolutionExhausted(
-            _logger,
-            httpContext.Request.Method,
-            httpContext.Request.Path,
-            httpContext.Connection.RemoteIpAddress?.ToString(),
-            httpContext.Request.Host.ToUriComponent(),
-            _options.HeaderName,
-            httpContext.Request.Headers[_options.HeaderName].ToString());
+        TenantResolutionServiceLog.ResolutionExhausted(_logger);
 
         throw new TenantNotResolvedException("HTTP context not available");
     }
@@ -235,7 +226,7 @@ public class TenantResolutionService : ITenantResolutionService
     /// </summary>
     private async Task<Tenant?> ResolveTenantFromHeaderAsync(HttpContext httpContext)
     {
-        _logger.LogDebug("Attempting to resolve tenant from header using strategies: {HeaderName}, X-Tenant-Slug", _options.HeaderName);
+        TenantResolutionServiceLog.AttemptingStrategy(_logger, TenantResolutionStrategy.Header);
 
         if (httpContext.Request.Headers.TryGetValue(_options.HeaderName, out var tenantIdValue))
         {
@@ -244,10 +235,10 @@ public class TenantResolutionService : ITenantResolutionService
                 var tenant = await _dynamicTenantStore.GetTenantByIdAsync(tenantId);
                 if (tenant != null)
                 {
-                    _logger.LogDebug("Tenant found from header ID: {TenantId}", tenantId);
+                    TenantResolutionServiceLog.StrategyTenantFound(_logger, TenantResolutionStrategy.Header);
                     return tenant;
                 }
-                TenantResolutionServiceLog.HeaderTenantNotFound(_logger, _options.HeaderName, tenantIdValue.ToString());
+                TenantResolutionServiceLog.StrategyTenantNotFound(_logger, TenantResolutionStrategy.Header);
             }
         }
 
@@ -257,10 +248,10 @@ public class TenantResolutionService : ITenantResolutionService
             var tenant = tenants.FirstOrDefault(t => t.Slug.Equals(slugValue.ToString(), StringComparison.OrdinalIgnoreCase));
             if (tenant != null)
             {
-                _logger.LogDebug("Tenant found from header slug: {Slug}", slugValue.ToString());
+                TenantResolutionServiceLog.StrategyTenantFound(_logger, TenantResolutionStrategy.Header);
                 return tenant;
             }
-            TenantResolutionServiceLog.HeaderTenantNotFound(_logger, TenantConstants.TenantSlugHeader, slugValue.ToString());
+            TenantResolutionServiceLog.StrategyTenantNotFound(_logger, TenantResolutionStrategy.Header);
         }
 
         return null;
@@ -271,7 +262,7 @@ public class TenantResolutionService : ITenantResolutionService
     /// </summary>
     private async Task<Tenant?> ResolveTenantFromQueryStringAsync(HttpContext httpContext)
     {
-        _logger.LogDebug("Attempting to resolve tenant from query string using parameters: tenantId, tenantSlug");
+        TenantResolutionServiceLog.AttemptingStrategy(_logger, TenantResolutionStrategy.QueryString);
 
         if (httpContext.Request.Query.TryGetValue("tenantId", out var tenantIdValue))
         {
@@ -280,10 +271,10 @@ public class TenantResolutionService : ITenantResolutionService
                 var tenant = await _dynamicTenantStore.GetTenantByIdAsync(tenantId);
                 if (tenant != null)
                 {
-                    _logger.LogDebug("Tenant found from query string ID: {TenantId}", tenantId);
+                    TenantResolutionServiceLog.StrategyTenantFound(_logger, TenantResolutionStrategy.QueryString);
                     return tenant;
                 }
-                _logger.LogWarning("Tenant not found from query string ID: {TenantId}", tenantId);
+                TenantResolutionServiceLog.StrategyTenantNotFound(_logger, TenantResolutionStrategy.QueryString);
             }
         }
 
@@ -293,10 +284,10 @@ public class TenantResolutionService : ITenantResolutionService
             var tenant = tenants.FirstOrDefault(t => t.Slug.Equals(slugValue.ToString(), StringComparison.OrdinalIgnoreCase));
             if (tenant != null)
             {
-                _logger.LogDebug("Tenant found from query string slug: {Slug}", slugValue.ToString());
+                TenantResolutionServiceLog.StrategyTenantFound(_logger, TenantResolutionStrategy.QueryString);
                 return tenant;
             }
-            _logger.LogWarning("Tenant not found from query string slug: {Slug}", slugValue.ToString());
+            TenantResolutionServiceLog.StrategyTenantNotFound(_logger, TenantResolutionStrategy.QueryString);
         }
 
         return null;
@@ -307,8 +298,7 @@ public class TenantResolutionService : ITenantResolutionService
     /// </summary>
     private async Task<Tenant?> ResolveTenantFromRouteAsync(HttpContext httpContext)
     {
-        _logger.LogDebug("Attempting to resolve tenant from route parameters: {TenantRouteParameter}, {TenantSlugRouteParameter}",
-            TenantConstants.TenantRouteParameter, TenantConstants.TenantSlugRouteParameter);
+        TenantResolutionServiceLog.AttemptingStrategy(_logger, TenantResolutionStrategy.Route);
 
         var routeData = httpContext.GetRouteData();
         if (routeData == null)
@@ -323,10 +313,10 @@ public class TenantResolutionService : ITenantResolutionService
                 var tenant = await _dynamicTenantStore.GetTenantByIdAsync(tenantId);
                 if (tenant != null)
                 {
-                    _logger.LogDebug("Tenant found from route ID: {TenantId}", tenantId);
+                    TenantResolutionServiceLog.StrategyTenantFound(_logger, TenantResolutionStrategy.Route);
                     return tenant;
                 }
-                _logger.LogWarning("Tenant not found from route ID: {TenantId}", tenantId);
+                TenantResolutionServiceLog.StrategyTenantNotFound(_logger, TenantResolutionStrategy.Route);
             }
         }
 
@@ -336,10 +326,10 @@ public class TenantResolutionService : ITenantResolutionService
             var tenant = tenants.FirstOrDefault(t => t.Slug.Equals(slugValue?.ToString() ?? "", StringComparison.OrdinalIgnoreCase));
             if (tenant != null)
             {
-                _logger.LogDebug("Tenant found from route slug: {Slug}", slugValue);
+                TenantResolutionServiceLog.StrategyTenantFound(_logger, TenantResolutionStrategy.Route);
                 return tenant;
             }
-            _logger.LogWarning("Tenant not found from route slug: {Slug}", slugValue);
+            TenantResolutionServiceLog.StrategyTenantNotFound(_logger, TenantResolutionStrategy.Route);
         }
 
         return null;
@@ -350,13 +340,12 @@ public class TenantResolutionService : ITenantResolutionService
     /// </summary>
     private async Task<Tenant?> ResolveTenantFromClaimsAsync(HttpContext httpContext)
     {
-        _logger.LogDebug("Attempting to resolve tenant from claims using claim types: {TenantIdClaimType}, {TenantSlugClaimType}",
-            TenantConstants.TenantIdClaimType, TenantConstants.TenantSlugClaimType);
+        TenantResolutionServiceLog.AttemptingStrategy(_logger, TenantResolutionStrategy.Claims);
 
         var user = httpContext.User;
         if (user == null || !user.Identity?.IsAuthenticated == true)
         {
-            _logger.LogDebug("User not authenticated, cannot resolve tenant from claims");
+            TenantResolutionServiceLog.StrategyNotApplicable(_logger, TenantResolutionStrategy.Claims, "user not authenticated");
             return null;
         }
 
@@ -366,10 +355,10 @@ public class TenantResolutionService : ITenantResolutionService
             var tenant = await _dynamicTenantStore.GetTenantByIdAsync(tenantId);
             if (tenant != null)
             {
-                _logger.LogDebug("Tenant found from claim ID (value omitted)");
+                TenantResolutionServiceLog.StrategyTenantFound(_logger, TenantResolutionStrategy.Claims);
                 return tenant;
             }
-            TenantResolutionServiceLog.ClaimTenantNotFound(_logger);
+            TenantResolutionServiceLog.StrategyTenantNotFound(_logger, TenantResolutionStrategy.Claims);
         }
 
         var slugClaim = user.FindFirst(TenantConstants.TenantSlugClaimType);
@@ -379,10 +368,10 @@ public class TenantResolutionService : ITenantResolutionService
             var tenant = tenants.FirstOrDefault(t => t.Slug.Equals(slugClaim.Value, StringComparison.OrdinalIgnoreCase));
             if (tenant != null)
             {
-                _logger.LogDebug("Tenant found from claim slug (value omitted)");
+                TenantResolutionServiceLog.StrategyTenantFound(_logger, TenantResolutionStrategy.Claims);
                 return tenant;
             }
-            TenantResolutionServiceLog.ClaimTenantNotFound(_logger);
+            TenantResolutionServiceLog.StrategyTenantNotFound(_logger, TenantResolutionStrategy.Claims);
         }
 
         return null;
@@ -394,12 +383,12 @@ public class TenantResolutionService : ITenantResolutionService
     /// </summary>
     private async Task<Tenant?> ResolveTenantFromSubdomainAsync(HttpContext httpContext)
     {
-        _logger.LogDebug("Attempting to resolve tenant from subdomain");
+        TenantResolutionServiceLog.AttemptingStrategy(_logger, TenantResolutionStrategy.Subdomain);
 
         var host = httpContext.Request.Host.Host;
         if (string.IsNullOrEmpty(host))
         {
-            _logger.LogDebug("No host available in request");
+            TenantResolutionServiceLog.StrategyNotApplicable(_logger, TenantResolutionStrategy.Subdomain, "no host");
             return null;
         }
 
@@ -407,14 +396,14 @@ public class TenantResolutionService : ITenantResolutionService
         var dotIndex = host.IndexOf('.');
         if (dotIndex <= 0 || dotIndex == host.Length - 1)
         {
-            _logger.LogDebug("No valid subdomain found in host: {Host}", host);
+            TenantResolutionServiceLog.StrategyNotApplicable(_logger, TenantResolutionStrategy.Subdomain, "no valid subdomain");
             return null;
         }
 
         var subdomain = host[..dotIndex];
         if (ReservedSubdomains.Contains(subdomain))
         {
-            _logger.LogDebug("Subdomain is reserved: {Subdomain}", subdomain);
+            TenantResolutionServiceLog.StrategyNotApplicable(_logger, TenantResolutionStrategy.Subdomain, "reserved subdomain");
             return null;
         }
 
@@ -422,11 +411,11 @@ public class TenantResolutionService : ITenantResolutionService
         var tenant = tenants.FirstOrDefault(t => t.Slug.Equals(subdomain, StringComparison.OrdinalIgnoreCase));
         if (tenant != null)
         {
-            _logger.LogDebug("Tenant found from subdomain: {Subdomain}", subdomain);
+            TenantResolutionServiceLog.StrategyTenantFound(_logger, TenantResolutionStrategy.Subdomain);
             return tenant;
         }
 
-        TenantResolutionServiceLog.SubdomainTenantNotFound(_logger, subdomain, host);
+        TenantResolutionServiceLog.StrategyTenantNotFound(_logger, TenantResolutionStrategy.Subdomain);
         return null;
     }
 
@@ -435,17 +424,17 @@ public class TenantResolutionService : ITenantResolutionService
     /// </summary>
     private async Task<Tenant?> ResolveTenantFromDefaultAsync(HttpContext httpContext)
     {
-        _logger.LogDebug("Attempting to resolve tenant from default configuration");
+        TenantResolutionServiceLog.AttemptingStrategy(_logger, TenantResolutionStrategy.Default);
 
         if (_options.DefaultTenantId.HasValue)
         {
             var tenant = await _dynamicTenantStore.GetTenantByIdAsync(_options.DefaultTenantId.Value);
             if (tenant != null)
             {
-                _logger.LogDebug("Tenant found from default ID: {TenantId}", _options.DefaultTenantId.Value);
+                TenantResolutionServiceLog.StrategyTenantFound(_logger, TenantResolutionStrategy.Default);
                 return tenant;
             }
-            _logger.LogWarning("Default tenant not found with ID: {TenantId}", _options.DefaultTenantId.Value);
+            TenantResolutionServiceLog.DefaultTenantIdNotFound(_logger, _options.DefaultTenantId.Value);
         }
 
         if (!string.IsNullOrEmpty(_options.DefaultTenantSlug))
@@ -454,13 +443,13 @@ public class TenantResolutionService : ITenantResolutionService
             var tenant = tenants.FirstOrDefault(t => t.Slug.Equals(_options.DefaultTenantSlug, StringComparison.OrdinalIgnoreCase));
             if (tenant != null)
             {
-                _logger.LogDebug("Tenant found from default slug: {Slug}", _options.DefaultTenantSlug);
+                TenantResolutionServiceLog.StrategyTenantFound(_logger, TenantResolutionStrategy.Default);
                 return tenant;
             }
-            _logger.LogWarning("Default tenant not found with slug: {Slug}", _options.DefaultTenantSlug);
+            TenantResolutionServiceLog.DefaultTenantSlugNotFound(_logger);
         }
 
-        _logger.LogWarning("No default tenant configured");
+        TenantResolutionServiceLog.NoDefaultTenantConfigured(_logger);
         return null;
     }
 }
