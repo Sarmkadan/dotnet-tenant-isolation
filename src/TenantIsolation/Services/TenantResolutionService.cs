@@ -101,8 +101,7 @@ public class TenantResolutionService : ITenantResolutionService
                 cachedStrategy = (TenantResolutionStrategy)cachedStrategyValue!;
             }
 
-            _logger.LogDebug("Tenant {TenantId} resolved from HttpContext cache using strategy: {Strategy}",
-                tenant.Id, cachedStrategy);
+            TenantResolutionServiceLog.ResolvedFromCache(_logger, tenant.Id, cachedStrategy);
             if (cachedStrategy.HasValue)
             {
                 return new TenantResolutionResult(tenant, cachedStrategy.Value);
@@ -162,17 +161,19 @@ public class TenantResolutionService : ITenantResolutionService
                 httpContext.Items[TenantConstants.ResolvedStrategyContextKey] = strategy;
                 _resolvedStrategy = strategy;
 
-                _logger.LogInformation("Resolved tenant {TenantId} from request using strategy: {Strategy}",
-                    tenant.Id, strategy);
+                TenantResolutionServiceLog.ResolvedByStrategy(_logger, tenant.Id, strategy);
                 return new TenantResolutionResult(tenant, strategy);
             }
         }
 
-        _logger.LogWarning(
-            "All tenant resolution strategies exhausted for {Method} {Path} from {RemoteIp}",
+        TenantResolutionServiceLog.ResolutionExhausted(
+            _logger,
             httpContext.Request.Method,
             httpContext.Request.Path,
-            httpContext.Connection.RemoteIpAddress);
+            httpContext.Connection.RemoteIpAddress?.ToString(),
+            httpContext.Request.Host.ToUriComponent(),
+            _options.HeaderName,
+            httpContext.Request.Headers[_options.HeaderName].ToString());
 
         throw new TenantNotResolvedException("HTTP context not available");
     }
@@ -246,7 +247,7 @@ public class TenantResolutionService : ITenantResolutionService
                     _logger.LogDebug("Tenant found from header ID: {TenantId}", tenantId);
                     return tenant;
                 }
-                _logger.LogWarning("Tenant not found from header ID: {TenantId}", tenantId);
+                TenantResolutionServiceLog.HeaderTenantNotFound(_logger, _options.HeaderName, tenantIdValue.ToString());
             }
         }
 
@@ -259,7 +260,7 @@ public class TenantResolutionService : ITenantResolutionService
                 _logger.LogDebug("Tenant found from header slug: {Slug}", slugValue.ToString());
                 return tenant;
             }
-            _logger.LogWarning("Tenant not found from header slug: {Slug}", slugValue.ToString());
+            TenantResolutionServiceLog.HeaderTenantNotFound(_logger, TenantConstants.TenantSlugHeader, slugValue.ToString());
         }
 
         return null;
@@ -365,10 +366,10 @@ public class TenantResolutionService : ITenantResolutionService
             var tenant = await _dynamicTenantStore.GetTenantByIdAsync(tenantId);
             if (tenant != null)
             {
-                _logger.LogDebug("Tenant found from claim ID: {TenantId}", tenantId);
+                _logger.LogDebug("Tenant found from claim ID (value omitted)");
                 return tenant;
             }
-            _logger.LogWarning("Tenant not found from claim ID: {TenantId}", tenantId);
+            TenantResolutionServiceLog.ClaimTenantNotFound(_logger);
         }
 
         var slugClaim = user.FindFirst(TenantConstants.TenantSlugClaimType);
@@ -378,10 +379,10 @@ public class TenantResolutionService : ITenantResolutionService
             var tenant = tenants.FirstOrDefault(t => t.Slug.Equals(slugClaim.Value, StringComparison.OrdinalIgnoreCase));
             if (tenant != null)
             {
-                _logger.LogDebug("Tenant found from claim slug: {Slug}", slugClaim.Value);
+                _logger.LogDebug("Tenant found from claim slug (value omitted)");
                 return tenant;
             }
-            _logger.LogWarning("Tenant not found from claim slug: {Slug}", slugClaim.Value);
+            TenantResolutionServiceLog.ClaimTenantNotFound(_logger);
         }
 
         return null;
@@ -425,7 +426,7 @@ public class TenantResolutionService : ITenantResolutionService
             return tenant;
         }
 
-        _logger.LogWarning("Tenant not found from subdomain: {Subdomain}", subdomain);
+        TenantResolutionServiceLog.SubdomainTenantNotFound(_logger, subdomain, host);
         return null;
     }
 

@@ -84,6 +84,12 @@ public class TenantResolutionMiddleware
                 context.Items[TenantIdContextKey] = cachedTenant.Id;
                 context.Response.Headers[TenantConstants.TenantIdHeader] = cachedTenant.Id.ToString();
                 context.Response.Headers[TenantConstants.TenantSlugHeader] = cachedTenant.Slug;
+
+                // TenantId scope spans downstream middleware, controllers and services for this request.
+                using var cachedTenantScope = _logger.BeginScope(new Dictionary<string, object>
+                {
+                    [TenantIdContextKey] = cachedTenant.Id
+                });
                 await _next(context);
                 return;
             }
@@ -126,6 +132,11 @@ public class TenantResolutionMiddleware
             context.Response.Headers[TenantConstants.TenantIdHeader] = tenant.Id.ToString();
             context.Response.Headers[TenantConstants.TenantSlugHeader] = tenant.Slug;
 
+            // TenantId scope spans downstream middleware, controllers and services for this request.
+            using var tenantScope = _logger.BeginScope(new Dictionary<string, object>
+            {
+                [TenantIdContextKey] = tenant.Id
+            });
             await _next(context);
         }
         catch (TenantNotResolvedException ex)
