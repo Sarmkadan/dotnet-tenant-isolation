@@ -59,6 +59,12 @@ public class TenantResolutionMiddleware
     /// <param name="context">The HTTP context for the current request.</param>
     /// <param name="tenantResolutionService">The service used to resolve the current tenant.</param>
     /// <returns>A task that represents the asynchronous middleware operation.</returns>
+    /// <remarks>
+    /// Resolved tenants are cached for <see cref="TenantIsolationOptions.CacheExpirationMinutes"/> (default 60).
+    /// Cache entries are not evicted when a tenant changes in <c>DynamicTenantStore</c> or <c>TenantService</c>.
+    /// A cache hit for a tenant whose cached instance is no longer <see cref="TenantStatus.Active"/> is rejected
+    /// with 403, but a stale instance that still reports <see cref="TenantStatus.Active"/> is served until the entry expires.
+    /// </remarks>
     public async Task InvokeAsync(
         HttpContext context,
         ITenantResolutionService tenantResolutionService)
@@ -72,15 +78,34 @@ public class TenantResolutionMiddleware
             return;
         }
 
-        // Try to get tenant from cache first (by host or header key)
-        var cacheKey = GetCacheKey(context);
+        // Try to get tenant from cache first (by header or, when the request carries no other tenant input, by host)
+        var cacheKey = GetLookupCacheKey(context);
         if (!string.IsNullOrEmpty(cacheKey))
         {
-            var cachedTenant = await _cacheProvider.GetAsync<Tenant>(cacheKey);
-            if (cachedTenant != null)
+            var cached = await _cacheProvider.GetAsync<CachedTenantResolution>(cacheKey);
+            if (cached != null)
             {
+                var cachedTenant = cached.Tenant;
+                if (cachedTenant.Status != TenantStatus.Active)
+                {
+                    var notActive = new TenantNotActiveException(cachedTenant.Id, $"Tenant is {cachedTenant.Status}");
+                    _logger.LogWarning(notActive, "Cached tenant {TenantId} is not active", notActive.TenantId);
+
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    context.Response.ContentType = "application/json";
+
+                    await context.Response.WriteAsJsonAsync(new
+                    {
+                        error = "Tenant not active",
+                        message = notActive.Message,
+                        code = notActive.ErrorCode
+                    });
+                    return;
+                }
+
                 _logger.LogDebug("Tenant {TenantId} resolved from cache for request {RequestPath}", cachedTenant.Id, context.Request.Path);
                 context.Items[TenantConstants.CurrentTenantContextKey] = cachedTenant;
+                context.Items[TenantConstants.ResolvedStrategyContextKey] = cached.Strategy;
                 context.Items[TenantIdContextKey] = cachedTenant.Id;
                 context.Response.Headers[TenantConstants.TenantIdHeader] = cachedTenant.Id.ToString();
                 context.Response.Headers[TenantConstants.TenantSlugHeader] = cachedTenant.Slug;
@@ -111,15 +136,19 @@ public class TenantResolutionMiddleware
                 return;
             }
 
-            // Cache the resolved tenant with short TTL
-            if (!string.IsNullOrEmpty(cacheKey))
+            // Cache the resolved tenant with short TTL, keyed only by the input that resolved it
+            var resolvedStrategy = tenantResolutionService.GetResolvedStrategy();
+            var storeKey = resolvedStrategy.HasValue
+                ? GetStoreCacheKey(context, tenant, resolvedStrategy.Value)
+                : null;
+            if (!string.IsNullOrEmpty(storeKey))
             {
                 var cacheDuration = TimeSpan.FromMinutes(_tenantIsolationOptions.CacheExpirationMinutes > 0
                     ? _tenantIsolationOptions.CacheExpirationMinutes
                     : 5);
-                await _cacheProvider.SetAsync(cacheKey, tenant, cacheDuration);
-                _logger.LogDebug("Tenant {TenantId} cached with key {CacheKey} for {DurationMinutes} minutes",
-                    tenant.Id, cacheKey, cacheDuration.TotalMinutes);
+                await _cacheProvider.SetAsync(storeKey, new CachedTenantResolution(tenant, resolvedStrategy!.Value), cacheDuration);
+                _logger.LogDebug("Tenant {TenantId} cached by {Strategy} for {DurationMinutes} minutes",
+                    tenant.Id, resolvedStrategy.Value, cacheDuration.TotalMinutes);
             }
 
             context.Items[TenantConstants.CurrentTenantContextKey] = tenant;
@@ -197,12 +226,13 @@ public class TenantResolutionMiddleware
     }
 
     /// <summary>
-    /// Generates a cache key based on the request's host or header information.
-    /// This ensures tenant resolution can be cached per host/header combination with short TTL.
+    /// Returns the key used to look up a cached tenant before resolution runs.
+    /// A header-derived key is used when a valid tenant ID header is present. The host-derived key is used
+    /// only when the request carries no other tenant input, because the host alone does not determine the tenant.
     /// </summary>
     /// <param name="context">The HTTP context</param>
-    /// <returns>A cache key string, or null if caching should be skipped</returns>
-    private string? GetCacheKey(HttpContext context)
+    /// <returns>A cache key string, or null if the cache must not be consulted</returns>
+    private string? GetLookupCacheKey(HttpContext context)
     {
         // Skip caching if caching is disabled in options
         if (!_tenantIsolationOptions.EnableCaching)
@@ -211,26 +241,78 @@ public class TenantResolutionMiddleware
             return null;
         }
 
-        // Try to get tenant ID from header first (most reliable for caching)
-        if (context.Request.Headers.TryGetValue(TenantConstants.TenantIdHeader, out var tenantIdHeader))
+        if (TryGetHeaderTenantId(context, out var tenantId))
         {
-            if (Guid.TryParse(tenantIdHeader.ToString(), out var tenantId))
-            {
-                return new CacheKeyBuilder("tenant:resolution")
-                    .WithTenant(tenantId.ToString())
-                    .Build();
-            }
+            return BuildTenantCacheKey(tenantId);
         }
 
-        // Fall back to host-based key
+        if (HasOtherTenantInput(context))
+        {
+            return null;
+        }
+
         var host = context.Request.Host.Host;
-        if (!string.IsNullOrEmpty(host))
+        return string.IsNullOrEmpty(host) ? null : BuildHostCacheKey(host);
+    }
+
+    /// <summary>
+    /// Returns the key a resolved tenant is cached under. Only the input that actually resolved the tenant is used,
+    /// so a tenant resolved from a query string or claims is never stored under a host or header key.
+    /// </summary>
+    /// <param name="context">The HTTP context</param>
+    /// <param name="tenant">The tenant that was resolved for the request</param>
+    /// <param name="strategy">The strategy that resolved the tenant</param>
+    /// <returns>A cache key string, or null if the tenant must not be cached</returns>
+    private static string? GetStoreCacheKey(HttpContext context, Tenant tenant, TenantResolutionStrategy strategy)
+    {
+        switch (strategy)
         {
-            return new CacheKeyBuilder("tenant:resolution")
-                .WithTenant(host)
-                .Build();
+            case TenantResolutionStrategy.Header when TryGetHeaderTenantId(context, out var headerTenantId) && headerTenantId == tenant.Id:
+                return BuildTenantCacheKey(headerTenantId);
+            case TenantResolutionStrategy.Subdomain:
+                var host = context.Request.Host.Host;
+                return string.IsNullOrEmpty(host) ? null : BuildHostCacheKey(host);
+            default:
+                return null;
+        }
+    }
+
+    private static bool TryGetHeaderTenantId(HttpContext context, out Guid tenantId)
+    {
+        tenantId = Guid.Empty;
+        return context.Request.Headers.TryGetValue(TenantConstants.TenantIdHeader, out var tenantIdHeader)
+            && Guid.TryParse(tenantIdHeader.ToString(), out tenantId);
+    }
+
+    /// <summary>
+    /// Reports whether the request carries a tenant identifier that a resolution strategy could use.
+    /// Such requests are excluded from host-based cache lookups.
+    /// </summary>
+    private static bool HasOtherTenantInput(HttpContext context)
+    {
+        var request = context.Request;
+        if (request.Headers.ContainsKey(TenantConstants.TenantSlugHeader) ||
+            request.Query.ContainsKey("tenantId") ||
+            request.Query.ContainsKey("tenantSlug") ||
+            context.User.Identity?.IsAuthenticated == true)
+        {
+            return true;
         }
 
-        return null;
+        var routeValues = context.GetRouteData()?.Values;
+        return routeValues != null &&
+               (routeValues.ContainsKey(TenantConstants.TenantRouteParameter) ||
+                routeValues.ContainsKey(TenantConstants.TenantSlugRouteParameter));
     }
+
+    private static string BuildTenantCacheKey(Guid tenantId) =>
+        new CacheKeyBuilder("tenant:resolution").WithTenant(tenantId.ToString()).Build();
+
+    private static string BuildHostCacheKey(string host) =>
+        new CacheKeyBuilder("tenant:resolution").WithTenant(host).Build();
+
+    /// <summary>
+    /// A cached tenant together with the strategy that resolved it, so cache hits report the same resolution metadata.
+    /// </summary>
+    private sealed record CachedTenantResolution(Tenant Tenant, TenantResolutionStrategy Strategy);
 }
