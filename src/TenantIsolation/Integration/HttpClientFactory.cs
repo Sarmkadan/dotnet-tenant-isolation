@@ -27,7 +27,7 @@ public interface IHttpClientFactory
     HttpClient CreateAuthenticatedClient(string clientName, string? baseUrl, string token);
 
     /// <summary>
-    /// Get or create named client
+    /// Create a named client; instances are not cached, so each call returns a new <see cref="HttpClient"/>
     /// </summary>
     HttpClient GetNamedClient(string clientName);
 }
@@ -42,7 +42,6 @@ public class TenantIsolationHttpClientFactory : IHttpClientFactory
     private readonly ILogger<TenantIsolationHttpClientFactory> _logger;
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly HttpClientOptions _options;
-    private readonly Dictionary<string, HttpClient> _clients = new();
 
     public TenantIsolationHttpClientFactory(
         System.Net.Http.IHttpClientFactory httpClientFactory,
@@ -64,10 +63,6 @@ public class TenantIsolationHttpClientFactory : IHttpClientFactory
 
         // Set standard headers
         client.DefaultRequestHeaders.Add("User-Agent", "TenantIsolation/1.0");
-
-        // Inject correlation ID from current request
-        if (_httpContextAccessor.HttpContext?.Items.TryGetValue("CorrelationId", out var correlationId) == true)
-            client.DefaultRequestHeaders.Add("X-Correlation-ID", correlationId?.ToString() ?? string.Empty);
 
         // Set timeout from configuration
         client.Timeout = TimeSpan.FromSeconds(_options.TimeoutSeconds);
@@ -95,12 +90,34 @@ public class TenantIsolationHttpClientFactory : IHttpClientFactory
     {
         ArgumentException.ThrowIfNullOrEmpty(clientName);
 
-        if (_clients.TryGetValue(clientName, out var existingClient))
-            return existingClient;
+        return CreateClient(clientName);
+    }
+}
 
-        var client = CreateClient(clientName);
-        _clients[clientName] = client;
-        return client;
+/// <summary>
+/// Adds the current request's correlation ID to outgoing requests at send time, so a shared or
+/// reused <see cref="HttpClient"/> never carries the ID of the request that created it
+/// </summary>
+internal sealed class CorrelationIdDelegatingHandler : DelegatingHandler
+{
+    private const string HeaderName = "X-Correlation-ID";
+    private readonly IHttpContextAccessor _httpContextAccessor;
+
+    public CorrelationIdDelegatingHandler(IHttpContextAccessor httpContextAccessor)
+    {
+        _httpContextAccessor = httpContextAccessor;
+    }
+
+    /// <inheritdoc />
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (_httpContextAccessor.HttpContext?.Items.TryGetValue("CorrelationId", out var correlationId) == true)
+        {
+            request.Headers.Remove(HeaderName);
+            request.Headers.TryAddWithoutValidation(HeaderName, correlationId?.ToString() ?? string.Empty);
+        }
+
+        return base.SendAsync(request, cancellationToken);
     }
 }
 
@@ -204,6 +221,9 @@ public static class HttpClientFactoryExtensions
         services.AddSingleton(options);
         services.AddScoped<IHttpClientFactory, TenantIsolationHttpClientFactory>();
         services.AddHttpClient();
+        services.AddTransient<CorrelationIdDelegatingHandler>();
+        services.ConfigureHttpClientDefaults(builder =>
+            builder.AddHttpMessageHandler<CorrelationIdDelegatingHandler>());
         return services;
     }
 }
