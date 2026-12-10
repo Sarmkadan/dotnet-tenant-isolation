@@ -26,7 +26,7 @@ public class DynamicTenantStore : IDynamicTenantStore, IDisposable
     private volatile ConcurrentDictionary<Guid, Tenant> _tenantCache = new();
     private Timer? _reloadTimer;
     private readonly TenantIsolationOptions _options;
-    private readonly object _lock = new object();
+    private readonly SemaphoreSlim _reloadLock = new(1, 1);
 
     /// <summary>
     /// Raised when a tenant is added to the store or its data changes.
@@ -74,7 +74,7 @@ public class DynamicTenantStore : IDynamicTenantStore, IDisposable
         }
 
         var interval = TimeSpan.FromMinutes(_options.DynamicTenantStoreReloadIntervalMinutes);
-        _reloadTimer = new Timer(async _ => await ReloadTenantsAsync(), null, TimeSpan.Zero, interval);
+        _reloadTimer = new Timer(_ => _ = ReloadTenantsOnTimerAsync(), null, TimeSpan.Zero, interval);
         _logger.LogInformation("DynamicTenantStore started with a reload interval of {Interval}", interval);
     }
 
@@ -154,9 +154,10 @@ public class DynamicTenantStore : IDynamicTenantStore, IDisposable
     /// </summary>
     private async Task ReloadTenantsAsync()
     {
-        // Use a lock to prevent multiple concurrent reloads if the timer fires quickly
-        // or if a previous reload takes longer than the interval.
-        if (!Monitor.TryEnter(_lock))
+        // Use a semaphore to prevent multiple concurrent reloads if the timer fires quickly
+        // or if a previous reload takes longer than the interval. Unlike Monitor, a
+        // SemaphoreSlim is not thread-affine, so it can be released after an await.
+        if (!_reloadLock.Wait(0))
         {
             _logger.LogDebug("Skipping DynamicTenantStore reload as another reload is already in progress.");
             return;
@@ -222,7 +223,23 @@ public class DynamicTenantStore : IDynamicTenantStore, IDisposable
         }
         finally
         {
-            Monitor.Exit(_lock);
+            _reloadLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Runs a periodic reload from the timer callback and logs any exception, so that
+    /// a failure is observed rather than left as an unobserved task fault.
+    /// </summary>
+    private async Task ReloadTenantsOnTimerAsync()
+    {
+        try
+        {
+            await ReloadTenantsAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Unhandled error in DynamicTenantStore reload timer.");
         }
     }
 
