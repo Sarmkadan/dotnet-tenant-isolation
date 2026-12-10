@@ -22,6 +22,7 @@ public class RateLimitingMiddleware
     private readonly ILogger<RateLimitingMiddleware> _logger;
     private readonly RateLimitOptions _options;
     private readonly ConcurrentDictionary<string, RateLimitBucket> _buckets;
+    private long _lastCleanupTicks;
 
     private const string HealthPath = "/health";
     private const string TenantIdKey = "TenantId";
@@ -60,7 +61,7 @@ public class RateLimitingMiddleware
     /// </summary>
     public async Task InvokeAsync(HttpContext context)
     {
-        _logger.LogInformation(RequestReceivedLogMessage, context.Request.Path);
+        _logger.LogDebug(RequestReceivedLogMessage, context.Request.Path);
 
         // Rate limiting disabled in options - pass every request through
         if (!_options.Enabled)
@@ -82,12 +83,13 @@ public class RateLimitingMiddleware
 
         CleanupExpiredBuckets();
         var bucket = _buckets.GetOrAdd(key, _ => new RateLimitBucket(_options.RequestsPerMinute));
+        var state = bucket.TryConsumeToken();
 
         // Check if rate limit exceeded
-        if (!bucket.TryConsumeToken())
+        if (!state.Allowed)
         {
             _logger.LogWarning(RateLimitExceededLogMessage,
-                key, bucket.RequestCount, _options.RequestsPerMinute);
+                key, state.RequestCount, _options.RequestsPerMinute);
 
             context.Response.StatusCode = (int)HttpStatusCode.TooManyRequests;
             context.Response.Headers[RetryAfterHeader] = _options.RetryAfterSeconds.ToString();
@@ -103,12 +105,12 @@ public class RateLimitingMiddleware
         if (!context.Response.HasStarted)
         {
             context.Response.Headers[RateLimitLimitHeader] = _options.RequestsPerMinute.ToString();
-            context.Response.Headers[RateLimitRemainingHeader] = bucket.RemainingTokens.ToString();
-            context.Response.Headers[RateLimitResetHeader] = bucket.ResetTime.ToString(RoundTripDateTimeFormat);
+            context.Response.Headers[RateLimitRemainingHeader] = state.RemainingTokens.ToString();
+            context.Response.Headers[RateLimitResetHeader] = state.ResetTime.ToString(RoundTripDateTimeFormat);
         }
 
         await _next(context);
-        _logger.LogInformation(RequestFinishedLogMessage, context.Request.Path);
+        _logger.LogDebug(RequestFinishedLogMessage, context.Request.Path);
     }
 
     private void CleanupExpiredBuckets()
@@ -116,10 +118,17 @@ public class RateLimitingMiddleware
         if (_buckets.Count <= BucketCleanupThreshold)
             return;
 
+        // Full scans are O(n); run at most one per rate-limit window, across all concurrent requests.
         var now = DateTime.UtcNow;
+        var lastCleanup = Interlocked.Read(ref _lastCleanupTicks);
+        if (now.Ticks - lastCleanup < TimeSpan.FromMinutes(RateLimitWindowMinutes).Ticks)
+            return;
+        if (Interlocked.CompareExchange(ref _lastCleanupTicks, now.Ticks, lastCleanup) != lastCleanup)
+            return;
+
         foreach (var bucket in _buckets)
         {
-            if (bucket.Value.ResetTime <= now)
+            if (bucket.Value.IsExpired(now))
                 _buckets.TryRemove(bucket.Key, out _);
         }
     }
@@ -133,21 +142,7 @@ public class RateLimitingMiddleware
         private readonly int _maxRequests;
         private readonly Queue<DateTime> _requestTimestamps;
         private readonly object _lockObject = new();
-
-        /// <summary>
-        /// Gets the number of requests currently recorded in the bucket.
-        /// </summary>
-        public int RequestCount => _requestTimestamps.Count;
-
-        /// <summary>
-        /// Gets the time at which the current rate-limit window resets.
-        /// </summary>
-        public DateTime ResetTime { get; private set; }
-
-        /// <summary>
-        /// Gets the number of requests remaining before the rate limit is reached.
-        /// </summary>
-        public int RemainingTokens => Math.Max(0, _maxRequests - RequestCount);
+        private DateTime _resetTime;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="RateLimitBucket"/> class.
@@ -157,14 +152,29 @@ public class RateLimitingMiddleware
         {
             _maxRequests = maxRequests;
             _requestTimestamps = new Queue<DateTime>();
-            ResetTime = DateTime.UtcNow.AddMinutes(RateLimitWindowMinutes);
+            _resetTime = DateTime.UtcNow.AddMinutes(RateLimitWindowMinutes);
         }
 
         /// <summary>
-        /// Try to consume a token from the bucket
-        /// Uses sliding window: removes requests older than 1 minute
+        /// Returns <see langword="true"/> when the bucket's window has ended at or before <paramref name="now"/>.
         /// </summary>
-        public bool TryConsumeToken()
+        /// <param name="now">The UTC time to compare against.</param>
+        public bool IsExpired(DateTime now)
+        {
+            lock (_lockObject)
+            {
+                return _resetTime <= now;
+            }
+        }
+
+        /// <summary>
+        /// Try to consume a token from the bucket.
+        /// Uses sliding window: removes requests older than 1 minute.
+        /// The returned state is captured inside the same lock as the consumption,
+        /// so count, remaining tokens and reset time are mutually consistent.
+        /// </summary>
+        /// <returns>The outcome of the attempt along with the bucket state at that moment.</returns>
+        public RateLimitState TryConsumeToken()
         {
             lock (_lockObject)
             {
@@ -176,16 +186,30 @@ public class RateLimitingMiddleware
                     _requestTimestamps.Dequeue();
 
                 // Check if under limit
-                if (_requestTimestamps.Count < _maxRequests)
+                var allowed = _requestTimestamps.Count < _maxRequests;
+                if (allowed)
                 {
                     _requestTimestamps.Enqueue(now);
-                    ResetTime = now.AddMinutes(RateLimitWindowMinutes);
-                    return true;
+                    _resetTime = now.AddMinutes(RateLimitWindowMinutes);
                 }
 
-                return false;
+                var requestCount = _requestTimestamps.Count;
+                return new RateLimitState(
+                    allowed,
+                    requestCount,
+                    Math.Max(0, _maxRequests - requestCount),
+                    _resetTime);
             }
         }
+
+        /// <summary>
+        /// Snapshot of a bucket taken under its lock during <see cref="TryConsumeToken"/>.
+        /// </summary>
+        /// <param name="Allowed">Whether the request was admitted.</param>
+        /// <param name="RequestCount">Requests recorded in the window, including this one when admitted.</param>
+        /// <param name="RemainingTokens">Requests still admissible in the window; never negative.</param>
+        /// <param name="ResetTime">UTC time at which the window resets.</param>
+        public readonly record struct RateLimitState(bool Allowed, int RequestCount, int RemainingTokens, DateTime ResetTime);
     }
 }
 

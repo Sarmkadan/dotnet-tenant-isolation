@@ -1,9 +1,11 @@
 #nullable enable
 
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
@@ -168,6 +170,65 @@ public class RateLimitingMiddlewareTests
         contexts.Should().OnlyContain(c => c.Response.StatusCode == StatusCodes.Status200OK);
         contexts.Should().OnlyContain(c => !c.Response.Headers.ContainsKey("X-RateLimit-Limit"));
         nextMock.Verify(x => x.Invoke(It.IsAny<HttpContext>()), Times.Exactly(5));
+    }
+
+    [Fact]
+    public async Task InvokeAsync_RemainingHeaderCountsDownToZero_ThenReturnsTooManyRequestsWithRetryAfter()
+    {
+        // Arrange
+        var nextMock = new Mock<RequestDelegate>();
+        nextMock.Setup(x => x.Invoke(It.IsAny<HttpContext>())).Returns(Task.CompletedTask);
+        var options = new RateLimitOptions { RequestsPerMinute = 3, RetryAfterSeconds = 30 };
+        var middleware = new RateLimitingMiddleware(nextMock.Object, _loggerMock.Object, options);
+        var ip = IPAddress.Parse("192.0.2.30");
+        var remainingValues = new List<string>();
+
+        // Act
+        for (var i = 0; i < 3; i++)
+        {
+            var context = CreateContext("tenant-a", ip);
+            await middleware.InvokeAsync(context);
+            context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+            remainingValues.Add(context.Response.Headers["X-RateLimit-Remaining"].ToString());
+        }
+
+        var rejectedContext = CreateContext("tenant-a", ip);
+        await middleware.InvokeAsync(rejectedContext);
+
+        // Assert
+        remainingValues.Should().Equal("2", "1", "0");
+        rejectedContext.Response.StatusCode.Should().Be(StatusCodes.Status429TooManyRequests);
+        rejectedContext.Response.Headers.RetryAfter.ToString().Should().Be("30");
+        nextMock.Verify(x => x.Invoke(It.IsAny<HttpContext>()), Times.Exactly(3));
+    }
+
+    [Fact]
+    public async Task InvokeAsync_ConcurrentRequests_AdmitExactlyRequestsPerMinute()
+    {
+        // Arrange
+        var nextCalls = 0;
+        RequestDelegate next = _ =>
+        {
+            Interlocked.Increment(ref nextCalls);
+            return Task.CompletedTask;
+        };
+        var options = new RateLimitOptions { RequestsPerMinute = 50 };
+        var middleware = new RateLimitingMiddleware(next, _loggerMock.Object, options);
+        var ip = IPAddress.Parse("192.0.2.40");
+        var statusCodes = new ConcurrentBag<int>();
+
+        // Act
+        await Parallel.ForAsync(0, 200, async (_, _) =>
+        {
+            var context = CreateContext("tenant-a", ip);
+            await middleware.InvokeAsync(context);
+            statusCodes.Add(context.Response.StatusCode);
+        });
+
+        // Assert
+        statusCodes.Count(code => code == StatusCodes.Status200OK).Should().Be(50);
+        statusCodes.Count(code => code == StatusCodes.Status429TooManyRequests).Should().Be(150);
+        Volatile.Read(ref nextCalls).Should().Be(50);
     }
 
     private static DefaultHttpContext CreateContext(string tenantId, IPAddress remoteIp, string path = "/api/test")
