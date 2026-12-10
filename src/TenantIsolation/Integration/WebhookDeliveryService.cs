@@ -10,6 +10,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -97,25 +98,13 @@ public class WebhookDeliveryService : IWebhookDeliveryService
                 }
             }
 
-            // Build the signed payload
-            var signedPayload = BuildSignedPayload(payload, endpoint);
-            var json = JsonSerializer.Serialize(signedPayload);
+            // Serialize the body once; every attempt sends these exact bytes and the signature covers them
+            var body = BuildSignedBody(payload, endpoint);
 
             // Create HTTP request with timeout
             using var cts = new CancellationTokenSource(endpoint.Timeout);
             var client = _httpClientFactory.CreateClient(HttpClientName);
-            var content = new StringContent(json, Encoding.UTF8, JsonMediaType);
-
-            // Add signature header if available
-            if (!string.IsNullOrEmpty(signedPayload.Signature))
-            {
-                content.Headers.Add(SignatureHeaderName, signedPayload.Signature);
-            }
-
-            // Add correlation headers for tracing
-            content.Headers.Add(EventIdHeaderName, payload.EventId);
-            content.Headers.Add(EventTypeHeaderName, payload.EventType);
-            content.Headers.Add(TenantIdHeaderName, payload.TenantId.ToString());
+            var content = CreateRequestContent(payload, body);
 
             _logger.LogInformation(
                 "Delivering webhook to {Url} for event {EventId} (attempt 1)",
@@ -155,6 +144,7 @@ public class WebhookDeliveryService : IWebhookDeliveryService
                 {
                     result = await HandleRetryableErrorAsync(
                         payload,
+                        body,
                         endpoint,
                         response,
                         result,
@@ -247,12 +237,13 @@ public class WebhookDeliveryService : IWebhookDeliveryService
     }
 
     /// <summary>
-    /// Build signed webhook payload with HMAC-SHA256 signature
+    /// Serializes the webhook body once and computes its HMAC-SHA256 signature over the same UTF-8 bytes.
+    /// The signature is never part of the body; it is sent only in the X-Signature header.
     /// </summary>
-    private WebhookPayload BuildSignedPayload(WebhookPayload payload, WebhookEndpoint endpoint)
+    private static SignedWebhookBody BuildSignedBody(WebhookPayload payload, WebhookEndpoint endpoint)
     {
-        // Create a copy to avoid modifying the original
-        var signedPayload = new WebhookPayload
+        // Copy the payload so the caller's Signature value is never serialized into the body
+        var bodyPayload = new WebhookPayload
         {
             EventId = payload.EventId,
             EventType = payload.EventType,
@@ -261,14 +252,37 @@ public class WebhookDeliveryService : IWebhookDeliveryService
             Data = payload.Data
         };
 
-        // Generate signature if secret is configured
-        if (!string.IsNullOrEmpty(endpoint.Secret))
+        var json = JsonSerializer.Serialize(bodyPayload, new JsonSerializerOptions { WriteIndented = false });
+        var bytes = Encoding.UTF8.GetBytes(json);
+
+        // CryptographyUtility hashes the UTF-8 bytes of the same string, so the signature covers exactly `bytes`
+        var signature = string.IsNullOrEmpty(endpoint.Secret)
+            ? null
+            : CryptographyUtility.GenerateHmacSha256(json, endpoint.Secret);
+
+        return new SignedWebhookBody(bytes, signature);
+    }
+
+    /// <summary>
+    /// Creates request content for a single delivery attempt from an already-serialized body.
+    /// The initial attempt and every retry use this helper, so they send identical bytes and headers.
+    /// </summary>
+    private static ByteArrayContent CreateRequestContent(WebhookPayload payload, SignedWebhookBody body)
+    {
+        var content = new ByteArrayContent(body.Bytes);
+        content.Headers.ContentType = new MediaTypeHeaderValue(JsonMediaType) { CharSet = Encoding.UTF8.WebName };
+
+        if (body.Signature is not null)
         {
-            var json = JsonSerializer.Serialize(signedPayload, new JsonSerializerOptions { WriteIndented = false });
-            signedPayload.Signature = CryptographyUtility.GenerateHmacSha256(json, endpoint.Secret);
+            content.Headers.Add(SignatureHeaderName, body.Signature);
         }
 
-        return signedPayload;
+        // Correlation headers for tracing
+        content.Headers.Add(EventIdHeaderName, payload.EventId);
+        content.Headers.Add(EventTypeHeaderName, payload.EventType);
+        content.Headers.Add(TenantIdHeaderName, payload.TenantId.ToString());
+
+        return content;
     }
 
     /// <summary>
@@ -276,6 +290,7 @@ public class WebhookDeliveryService : IWebhookDeliveryService
     /// </summary>
     private async Task<WebhookDeliveryResult> HandleRetryableErrorAsync(
         WebhookPayload payload,
+        SignedWebhookBody body,
         WebhookEndpoint endpoint,
         HttpResponseMessage response,
         WebhookDeliveryResult result,
@@ -316,22 +331,15 @@ public class WebhookDeliveryService : IWebhookDeliveryService
                     actualDelay,
                     payload.EventId);
 
-                await Task.Delay(actualDelay);
+                await Task.Delay(TimeSpan.FromMilliseconds(actualDelay), _timeProvider);
             }
 
             try
             {
-                // Recreate client and request for retry
+                // Recreate client and request for retry, reusing the signed body from the initial attempt
                 using var cts = new CancellationTokenSource(endpoint.Timeout);
                 var client = _httpClientFactory.CreateClient(HttpClientName);
-                var json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = false });
-                var content = new StringContent(json, Encoding.UTF8, JsonMediaType);
-
-                if (!string.IsNullOrEmpty(endpoint.Secret))
-                {
-                    var signedJson = CryptographyUtility.GenerateHmacSha256(json, endpoint.Secret);
-                    content.Headers.Add(SignatureHeaderName, signedJson);
-                }
+                var content = CreateRequestContent(payload, body);
 
                 _logger.LogInformation(
                     "Retry {RetryCount}/{MaxRetries} delivering webhook to {Url} for event {EventId}",
@@ -553,6 +561,11 @@ public class WebhookDeliveryService : IWebhookDeliveryService
             }
         }
     }
+
+    /// <summary>
+    /// Serialized webhook body and its signature, shared by the initial attempt and all retries
+    /// </summary>
+    private sealed record SignedWebhookBody(byte[] Bytes, string? Signature);
 
     /// <summary>
     /// Internal state information for circuit breaker
