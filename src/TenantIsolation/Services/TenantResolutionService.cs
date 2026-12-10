@@ -33,9 +33,6 @@ public class TenantResolutionService : ITenantResolutionService
     private readonly ILogger<TenantResolutionService> _logger;
     private readonly TenantResolutionOptions _options;
 
-    // Track the strategy used for the current resolution
-    private TenantResolutionStrategy? _resolvedStrategy;
-
     /// <summary>
     /// Initializes a new instance of the <see cref="TenantResolutionService"/> class.
     /// </summary>
@@ -157,7 +154,6 @@ public class TenantResolutionService : ITenantResolutionService
                 // Cache in context for subsequent access within the same request
                 httpContext.Items[TenantConstants.CurrentTenantContextKey] = tenant;
                 httpContext.Items[TenantConstants.ResolvedStrategyContextKey] = strategy;
-                _resolvedStrategy = strategy;
 
                 TenantResolutionServiceLog.ResolvedByStrategy(_logger, tenant.Id, strategy);
                 return new TenantResolutionResult(tenant, strategy);
@@ -166,7 +162,12 @@ public class TenantResolutionService : ITenantResolutionService
 
         TenantResolutionServiceLog.ResolutionExhausted(_logger);
 
-        throw new TenantNotResolvedException("HTTP context not available");
+        // Strategy names are enum values from configuration, never client-supplied data.
+        var configured = _options.ResolutionStrategies.Count == 0
+            ? "none"
+            : string.Join(", ", _options.ResolutionStrategies);
+        throw new TenantNotResolvedException(
+            $"No configured resolution strategy resolved a tenant. Configured strategies: {configured}");
     }
 
     /// <summary>

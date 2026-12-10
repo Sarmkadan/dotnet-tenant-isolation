@@ -193,6 +193,39 @@ public class TenantResolutionServiceTests
         await act.Should().ThrowAsync<TenantNotResolvedException>();
     }
 
+    /// <summary>
+    /// Tests that a well-formed tenant ID header naming an unknown tenant does not short-circuit resolution.
+    /// Verifies that the service records no match for the header strategy and resolves via the next configured strategy.
+    /// </summary>
+    [Fact]
+    public async Task ResolveTenantAsync_WithUnknownTenantIdHeader_FallsThroughToNextStrategy()
+    {
+        // Arrange
+        var unknownTenantId = Guid.NewGuid();
+        var defaultTenantId = Guid.NewGuid();
+        var defaultTenant = new Tenant { Id = defaultTenantId, Status = TenantStatus.Active };
+        var httpContext = CreateHttpContext();
+        httpContext.Request.Headers[TenantConstants.TenantIdHeader] = unknownTenantId.ToString();
+
+        _mockTenantStore.Setup(s => s.GetTenantByIdAsync(unknownTenantId))
+            .ReturnsAsync((Tenant?)null);
+        _mockTenantStore.Setup(s => s.GetTenantByIdAsync(defaultTenantId))
+            .ReturnsAsync(defaultTenant);
+
+        SetupServiceWithStrategies(
+            new List<TenantResolutionStrategy> { TenantResolutionStrategy.Header, TenantResolutionStrategy.Default },
+            false,
+            defaultTenantId);
+
+        // Act
+        var result = await _sut.ResolveTenantWithStrategyAsync();
+
+        // Assert
+        result.Tenant.Should().Be(defaultTenant);
+        result.ResolvedStrategy.Should().Be(TenantResolutionStrategy.Default);
+        _mockTenantStore.Verify(s => s.GetTenantByIdAsync(unknownTenantId), Times.Once);
+    }
+
     #endregion
 
     #region ResolveTenantAsync - Claims Resolution Tests
@@ -799,6 +832,34 @@ public class TenantResolutionServiceTests
         // Act & Assert
         await Assert.ThrowsAsync<TenantNotResolvedException>(
             () => _sut.ResolveTenantAsync());
+    }
+
+    /// <summary>
+    /// Tests that exhausting all strategies produces a message describing the configured strategies,
+    /// not the HTTP-context-unavailable message, and does not echo client-supplied values.
+    /// </summary>
+    [Fact]
+    public async Task ResolveTenantAsync_WhenAllStrategiesExhausted_ThrowsWithConfiguredStrategiesMessage()
+    {
+        // Arrange
+        var unknownTenantId = Guid.NewGuid();
+        var httpContext = CreateHttpContext();
+        httpContext.Request.Headers[TenantConstants.TenantIdHeader] = unknownTenantId.ToString();
+
+        _mockTenantStore.Setup(s => s.GetTenantByIdAsync(unknownTenantId))
+            .ReturnsAsync((Tenant?)null);
+
+        SetupServiceWithStrategies(
+            new List<TenantResolutionStrategy> { TenantResolutionStrategy.Header, TenantResolutionStrategy.Default });
+
+        // Act
+        var ex = await Assert.ThrowsAsync<TenantNotResolvedException>(
+            () => _sut.ResolveTenantAsync());
+
+        // Assert
+        ex.Message.Should().Be("No configured resolution strategy resolved a tenant. Configured strategies: Header, Default");
+        ex.Message.Should().NotContain("HTTP context not available");
+        ex.Message.Should().NotContain(unknownTenantId.ToString());
     }
 
     #endregion
