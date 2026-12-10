@@ -62,6 +62,13 @@ public class RateLimitingMiddleware
     {
         _logger.LogInformation(RequestReceivedLogMessage, context.Request.Path);
 
+        // Rate limiting disabled in options - pass every request through
+        if (!_options.Enabled)
+        {
+            await _next(context);
+            return;
+        }
+
         // Skip rate limiting for health check endpoints
         if (context.Request.Path.StartsWithSegments(HealthPath))
         {

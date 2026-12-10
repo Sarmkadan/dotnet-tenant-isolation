@@ -119,6 +119,57 @@ public class RateLimitingMiddlewareTests
         nextMock.Verify(x => x.Invoke(It.IsAny<HttpContext>()), Times.Exactly(3));
     }
 
+    [Fact]
+    public async Task InvokeAsync_SameIpDifferentTenants_HaveIndependentBudgets()
+    {
+        // Arrange
+        var nextMock = new Mock<RequestDelegate>();
+        nextMock.Setup(x => x.Invoke(It.IsAny<HttpContext>())).Returns(Task.CompletedTask);
+        var options = new RateLimitOptions { RequestsPerMinute = 2 };
+        var middleware = new RateLimitingMiddleware(nextMock.Object, _loggerMock.Object, options);
+        var ip = IPAddress.Parse("192.0.2.10");
+
+        var tenantAFirst = CreateContext("tenant-a", ip);
+        var tenantASecond = CreateContext("tenant-a", ip);
+        var tenantAThird = CreateContext("tenant-a", ip);
+        var tenantBFirst = CreateContext("tenant-b", ip);
+
+        // Act
+        await middleware.InvokeAsync(tenantAFirst);
+        await middleware.InvokeAsync(tenantASecond);
+        await middleware.InvokeAsync(tenantAThird);
+        await middleware.InvokeAsync(tenantBFirst);
+
+        // Assert
+        tenantAThird.Response.StatusCode.Should().Be(StatusCodes.Status429TooManyRequests);
+        tenantBFirst.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        tenantBFirst.Response.Headers["X-RateLimit-Remaining"].ToString().Should().Be("1");
+        nextMock.Verify(x => x.Invoke(It.IsAny<HttpContext>()), Times.Exactly(3));
+    }
+
+    [Fact]
+    public async Task InvokeAsync_RateLimitingDisabled_NeverReturnsTooManyRequests()
+    {
+        // Arrange
+        var nextMock = new Mock<RequestDelegate>();
+        nextMock.Setup(x => x.Invoke(It.IsAny<HttpContext>())).Returns(Task.CompletedTask);
+        var options = new RateLimitOptions { RequestsPerMinute = 1, Enabled = false };
+        var middleware = new RateLimitingMiddleware(nextMock.Object, _loggerMock.Object, options);
+        var ip = IPAddress.Parse("192.0.2.20");
+        var contexts = Enumerable.Range(0, 5).Select(_ => CreateContext("tenant-a", ip)).ToList();
+
+        // Act
+        foreach (var context in contexts)
+        {
+            await middleware.InvokeAsync(context);
+        }
+
+        // Assert
+        contexts.Should().OnlyContain(c => c.Response.StatusCode == StatusCodes.Status200OK);
+        contexts.Should().OnlyContain(c => !c.Response.Headers.ContainsKey("X-RateLimit-Limit"));
+        nextMock.Verify(x => x.Invoke(It.IsAny<HttpContext>()), Times.Exactly(5));
+    }
+
     private static DefaultHttpContext CreateContext(string tenantId, IPAddress remoteIp, string path = "/api/test")
     {
         var context = new DefaultHttpContext();

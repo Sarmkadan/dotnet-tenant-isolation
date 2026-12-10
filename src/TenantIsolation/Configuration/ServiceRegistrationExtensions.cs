@@ -215,11 +215,11 @@ public static class ServiceRegistrationExtensions
         // Request logging
         app.UseMiddleware<RequestLoggingMiddleware>();
 
+        // Tenant validation - must run before rate limiting so the bucket key includes the tenant
+        app.UseMiddleware<TenantResolutionMiddleware>();
+
         // Rate limiting
         app.UseMiddleware<RateLimitingMiddleware>();
-
-        // Tenant validation
-        app.UseMiddleware<TenantResolutionMiddleware>();
 
         return app;
     }
