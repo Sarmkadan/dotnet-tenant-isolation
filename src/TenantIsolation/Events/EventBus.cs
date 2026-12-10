@@ -131,6 +131,29 @@ public interface IEventBus
     /// <typeparam name="TEvent">The tenant event type to count subscribers for</typeparam>
     /// <returns>The number of handlers registered for exactly <typeparamref name="TEvent"/></returns>
     int GetSubscriberCount<TEvent>() where TEvent : TenantEvent;
+
+    /// <summary>
+    /// Get registered handlers for event type, optionally filtered by tenant
+    /// </summary>
+    /// <typeparam name="TEvent">The tenant event type to get handlers for</typeparam>
+    /// <param name="tenantId">Optional tenant ID to filter by. If null or empty, returns all handlers regardless of tenant.</param>
+    /// <returns>Filtered list of handlers</returns>
+    IEnumerable<EventHandlerInfo> GetHandlers<TEvent>(Guid? tenantId = null) where TEvent : TenantEvent;
+
+    /// <summary>
+    /// Forward an event to the dead-letter sink after handler retries have been exhausted
+    /// </summary>
+    /// <typeparam name="TEvent">The tenant event type to dead-letter</typeparam>
+    /// <param name="event">The event that could not be delivered after retries</param>
+    /// <param name="handlerName">Name of the handler that failed to process the event</param>
+    /// <param name="exception">The last exception thrown by the handler</param>
+    /// <returns>A task that completes when the dead-letter sink has handled the event</throws>
+    Task DeadLetterAsync<TEvent>(TEvent @event, string handlerName, Exception exception) where TEvent : TenantEvent;
+
+    /// <summary>
+    /// Gets the dead-letter sink used for events whose handlers exhausted all retry attempts
+    /// </summary>
+    IDeadLetterSink DeadLetterSink { get; }
 }
 
 /// <summary>
@@ -167,6 +190,11 @@ public class EventBus : IEventBus
         _resilienceOptions = resilienceOptions?.Value ?? new PublisherResilienceOptions();
         _deadLetterSink = deadLetterSink ?? new FallbackDeadLetterSink(_logger);
     }
+
+    /// <summary>
+    /// Gets the dead-letter sink used for events whose handlers exhausted all retry attempts
+    /// </summary>
+    public IDeadLetterSink DeadLetterSink => _deadLetterSink;
 
     /// <summary>
     /// Minimal dead-letter sink used when no <see cref="IDeadLetterSink"/> is supplied to the constructor,
@@ -388,6 +416,83 @@ public class EventBus : IEventBus
             var eventType = typeof(TEvent);
             return _subscribers.TryGetValue(eventType, out var handlers) ? handlers.Count : 0;
         }
+    }
+
+    /// <summary>
+    /// Get registered handlers for event type, optionally filtered by tenant
+    /// </summary>
+    /// <typeparam name="TEvent">The tenant event type to get handlers for</typeparam>
+    /// <param name="tenantId">Optional tenant ID to filter by. If null or empty, returns all handlers regardless of tenant.</param>
+    /// <returns>Filtered list of handlers</returns>
+    public IEnumerable<EventHandlerInfo> GetHandlers<TEvent>(Guid? tenantId = null) where TEvent : TenantEvent
+    {
+        var eventType = typeof(TEvent);
+
+        lock (_lockObject)
+        {
+            if (!_subscribers.ContainsKey(eventType))
+            {
+                _subscribers[eventType] = new List<Delegate>();
+            }
+
+            var delegates = _subscribers[eventType];
+
+            if (!tenantId.HasValue)
+            {
+                // Return all handlers
+                return delegates.Select(d => new EventHandlerInfo
+                {
+                    EventType = eventType.Name,
+                    HandlerName = d.Method.Name,
+                    TenantId = Guid.Empty,
+                    RegisteredAt = DateTime.UtcNow,
+                    HandlerSignature = d.Method.IsStatic ? "Static" : "Instance",
+                    Handler = d
+                });
+            }
+
+            // Filter by tenant ID - only include handlers whose target has matching TenantId
+            // For non-tenant-scoped handlers (Target is null or not TenantEventHandler), include them
+            return delegates
+                .Where(d =>
+                {
+                    if (d.Target is null) return true; // Non-scoped handlers (bare lambdas)
+                    // Check if it's a TenantEventHandler
+                    if (d.Target is TenantEventHandler<TEvent> tenantHandler)
+                    {
+                        return tenantHandler.TenantId == tenantId.Value;
+                    }
+                    // For other types, include them (non-tenant-scoped)
+                    return true;
+                })
+                .Select(d => new EventHandlerInfo
+                {
+                    EventType = eventType.Name,
+                    HandlerName = d.Method.Name,
+                    TenantId = d.Target is TenantEventHandler<TEvent> th ? th.TenantId : Guid.Empty,
+                    RegisteredAt = DateTime.UtcNow,
+                    HandlerSignature = d.Method.IsStatic ? "Static" : "Instance",
+                    Handler = d
+                });
+        }
+    }
+
+    /// <summary>
+    /// Forward an event to the dead-letter sink after handler retries have been exhausted
+    /// </summary>
+    /// <typeparam name="TEvent">The tenant event type to dead-letter</param>
+    /// <param name="event">The event that could not be delivered after retries</param>
+    /// <param name="handlerName">Name of the handler that failed to process the event</param>
+    /// <param name="exception">The last exception thrown by the handler</param>
+    /// <returns>A task that completes when the dead-letter sink has handled the event</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="event"/>, <paramref name="handlerName"/>, or <paramref name="exception"/> is null</exception>
+    public async Task DeadLetterAsync<TEvent>(TEvent @event, string handlerName, Exception exception) where TEvent : TenantEvent
+    {
+        ArgumentNullException.ThrowIfNull(@event);
+        ArgumentException.ThrowIfNullOrEmpty(handlerName);
+        ArgumentNullException.ThrowIfNull(exception);
+
+        await _deadLetterSink.HandleAsync(@event, handlerName, exception);
     }
 
     /// <summary>

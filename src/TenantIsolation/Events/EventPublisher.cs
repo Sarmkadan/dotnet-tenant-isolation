@@ -6,6 +6,7 @@
 // =====================================================================
 
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 
@@ -36,20 +37,25 @@ public class EventPublisher : IEventPublisher
     private readonly IEventBus _eventBus;
     private readonly ILogger<EventPublisher> _logger;
     private readonly IHttpContextAccessor _httpContextAccessor;
+    private readonly PublisherResilienceOptions _resilienceOptions;
 
     public EventPublisher(
         IEventBus eventBus,
         ILogger<EventPublisher> logger,
-        IHttpContextAccessor httpContextAccessor)
+        IHttpContextAccessor httpContextAccessor,
+        IOptions<PublisherResilienceOptions>? resilienceOptions = null)
     {
         _eventBus = eventBus;
         _logger = logger;
         _httpContextAccessor = httpContextAccessor;
+        _resilienceOptions = resilienceOptions?.Value ?? new PublisherResilienceOptions();
     }
 
     /// <summary>
-    /// Publish event with automatic context injection
+    /// Publish event with automatic context injection and per-handler retry with exponential backoff
     /// Injects correlation ID, tenant ID, and user ID from current request
+    /// Handler failures are isolated - a failing handler does not stop delivery to other handlers
+    /// Events whose handlers exhaust all retries are forwarded to the dead-letter sink
     /// </summary>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="@event"/> is null.</exception>
     public async Task PublishAsync<TEvent>(TEvent @event) where TEvent : TenantEvent
@@ -80,6 +86,112 @@ public class EventPublisher : IEventPublisher
                 typeof(TEvent).Name);
             throw;
         }
+    }
+
+    /// <summary>
+    /// Publish event with per-handler retry, exponential backoff, and dead-letter handling.
+    /// Each handler gets independent retry attempts. If a handler exhausts its retries,
+    /// the event is forwarded to the dead-letter sink instead of stopping delivery to other handlers.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="@event"/> is null.</exception>
+    public async Task PublishAsyncWithRetryAndDeadLetter<TEvent>(TEvent @event) where TEvent : TenantEvent
+    {
+        ArgumentNullException.ThrowIfNull(@event, "event");
+
+        try
+        {
+            // Inject request context if available
+            var httpContext = _httpContextAccessor.HttpContext;
+            if (httpContext != null)
+            {
+                if (httpContext.Items.TryGetValue("CorrelationId", out var correlationId))
+                    @event.CorrelationId = correlationId?.ToString();
+
+                if (httpContext.Items.TryGetValue("UserId", out var userId))
+                    @event.SetUserId(userId?.ToString());
+            }
+
+            _logger.LogInformation("Publishing event {EventType} (ID: {EventId}) for tenant {TenantId}",
+                typeof(TEvent).Name, @event.EventId, @event.TenantId);
+
+            await PublishEventWithRetryAndDeadLetterAsync(@event);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to publish event {EventType}",
+                typeof(TEvent).Name);
+            throw;
+        }
+    }
+
+    private async Task PublishEventWithRetryAndDeadLetterAsync<TEvent>(TEvent @event) where TEvent : TenantEvent
+    {
+        var eventType = typeof(TEvent);
+        var handlers = _eventBus.GetHandlers<TEvent>().ToList();
+
+        if (!handlers.Any())
+        {
+            _logger.LogDebug("No subscribers for event {EventType}", eventType.Name);
+            return;
+        }
+
+        _logger.LogInformation("Publishing {EventType} (ID: {EventId}) to {HandlerCount} subscribers with retry and dead-letter",
+            eventType.Name, @event.EventId, handlers.Count);
+
+        var tasks = handlers.Select(async handler =>
+        {
+            var handlerName = handler.HandlerName;
+            var maxRetries = Math.Max(0, _resilienceOptions.MaxRetries);
+            var baseDelay = _resilienceOptions.BaseDelay;
+            var attempt = 0;
+
+            while (true)
+            {
+                try
+                {
+                    // Invoke the handler delegate - it's stored as Delegate, invoke it with the event
+                    var task = (Task)handler.Handler!.DynamicInvoke(@event);
+                    if (task != null)
+                    {
+                        await task;
+                    }
+                    return; // Handler succeeded
+                }
+                catch (Exception ex)
+                {
+                    if (attempt >= maxRetries)
+                    {
+                        _logger.LogError(ex,
+                            "Handler {HandlerName} for {EventType} (ID: {EventId}) failed after {AttemptCount} attempt(s); dead-lettering",
+                            handlerName, eventType.Name, @event.EventId, attempt + 1);
+
+                        // Use the event bus's dead-letter sink to handle the failed event
+                        var deadLetterSink = _eventBus is IEventBus eventBusAsInterface
+                            ? eventBusAsInterface.DeadLetterSink
+                            : null;
+
+                        if (deadLetterSink != null)
+                        {
+                            await deadLetterSink.HandleAsync(@event, handlerName, ex);
+                        }
+
+                        return;
+                    }
+
+                    var delay = TimeSpan.FromMilliseconds(
+                        baseDelay.TotalMilliseconds * Math.Pow(2, attempt));
+
+                    _logger.LogWarning(ex,
+                        "Handler {HandlerName} for {EventType} (ID: {EventId}) failed on attempt {Attempt}; retrying in {DelayMs}ms",
+                        handlerName, eventType.Name, @event.EventId, attempt + 1, delay.TotalMilliseconds);
+
+                    attempt++;
+                    await Task.Delay(delay);
+                }
+            }
+        });
+
+        await Task.WhenAll(tasks);
     }
 
     /// <summary>
