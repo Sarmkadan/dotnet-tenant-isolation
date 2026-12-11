@@ -90,8 +90,9 @@ Removes all cached values associated with the current tenant.
 - `ValueTask`: A task representing the asynchronous operation.
 
 **Remarks**
-- Only removes keys prefixed with the current tenant identifier.
-- No-op if no keys exist for the tenant.
+- Replaces the current tenant's generation token (`{tenant}:__gen`). Entries stored under the previous token become unreachable and expire on their own; other tenants are not affected.
+- Other instances keep using a generation they cached in process for up to `TenantAwareDistributedCacheOptions.GenerationCacheDuration` (default 5 seconds) before they see the clear.
+- Without a resolved tenant nothing is cleared.
 
 ---
 ### `ValueTask<IEnumerable<string>> GetAllKeysAsync()`

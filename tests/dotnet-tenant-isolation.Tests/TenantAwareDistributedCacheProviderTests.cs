@@ -80,6 +80,33 @@ public class TenantAwareDistributedCacheProviderTests
         _httpContext.Items[TenantConstants.CurrentTenantContextKey] = tenantId;
     }
 
+    /// <summary>
+    /// Creates a provider over the shared in-memory cache with the given in-process generation cache duration.
+    /// </summary>
+    /// <param name="generationCacheDuration">How long a tenant's generation token is reused in-process.</param>
+    /// <returns>A new provider instance wired to the shared cache and the mocked tenant source.</returns>
+    private TenantAwareDistributedCacheProvider CreateProvider(TimeSpan generationCacheDuration)
+    {
+        return new TenantAwareDistributedCacheProvider(
+            _cache,
+            _mockHttpContextAccessor.Object,
+            NullLogger<TenantAwareDistributedCacheProvider>.Instance,
+            Options.Create(new TenantAwareDistributedCacheOptions { GenerationCacheDuration = generationCacheDuration }));
+    }
+
+    /// <summary>
+    /// Builds the physical key under which the provider stores a tenant's entry, using the generation token currently stored for that tenant.
+    /// </summary>
+    /// <param name="tenantId">The tenant identifier.</param>
+    /// <param name="key">The original cache key.</param>
+    /// <returns>The key in the form <c>{tenant}:{generation}:{key}</c>.</returns>
+    private async Task<string> PrefixedKeyAsync(string tenantId, string key)
+    {
+        var generation = await _cache.GetAsync($"{tenantId}:__gen");
+        generation.Should().NotBeNull();
+        return $"{tenantId}:{Encoding.UTF8.GetString(generation!)}:{key}";
+    }
+
     #region Tenant isolation
 
     /// <summary>
@@ -135,7 +162,7 @@ public class TenantAwareDistributedCacheProviderTests
         await _sut.SetAsync(SharedKey, "alpha");
 
         // Assert
-        (await _cache.GetAsync($"{TenantA}:{SharedKey}")).Should().NotBeNull();
+        (await _cache.GetAsync(await PrefixedKeyAsync(TenantA, SharedKey))).Should().NotBeNull();
         (await _cache.GetAsync(SharedKey)).Should().BeNull();
     }
 
@@ -157,7 +184,7 @@ public class TenantAwareDistributedCacheProviderTests
         await _sut.SetAsync<string?>(SharedKey, null);
 
         // Assert
-        (await _cache.GetAsync($"{TenantA}:{SharedKey}")).Should().BeNull();
+        (await _cache.GetAsync(await PrefixedKeyAsync(TenantA, SharedKey))).Should().BeNull();
         (await _sut.GetAsync<string>(SharedKey)).Should().BeNull();
     }
 
@@ -212,7 +239,8 @@ public class TenantAwareDistributedCacheProviderTests
     {
         // Arrange
         SetCurrentTenant(TenantA);
-        await _cache.SetAsync($"{TenantA}:{SharedKey}", Encoding.UTF8.GetBytes("{not valid json"));
+        await _sut.SetAsync(SharedKey, "seed");
+        await _cache.SetAsync(await PrefixedKeyAsync(TenantA, SharedKey), Encoding.UTF8.GetBytes("{not valid json"));
 
         // Act
         var result = await _sut.GetAsync<CachedProfile>(SharedKey);
@@ -229,7 +257,8 @@ public class TenantAwareDistributedCacheProviderTests
     {
         // Arrange
         SetCurrentTenant(TenantA);
-        await _cache.SetAsync($"{TenantA}:{SharedKey}", Encoding.UTF8.GetBytes("[1, 2, 3]"));
+        await _sut.SetAsync(SharedKey, "seed");
+        await _cache.SetAsync(await PrefixedKeyAsync(TenantA, SharedKey), Encoding.UTF8.GetBytes("[1, 2, 3]"));
 
         // Act
         var result = await _sut.GetAsync<CachedProfile>(SharedKey);
@@ -269,6 +298,8 @@ public class TenantAwareDistributedCacheProviderTests
         // Arrange
         var expiration = TimeSpan.FromMinutes(5);
         var mockCache = new Mock<IDistributedCache>();
+        mockCache.Setup(c => c.GetAsync($"{TenantA}:__gen", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Encoding.UTF8.GetBytes("gen-1"));
         var sut = new TenantAwareDistributedCacheProvider(
             mockCache.Object,
             _mockHttpContextAccessor.Object,
@@ -281,7 +312,7 @@ public class TenantAwareDistributedCacheProviderTests
         // Assert
         mockCache.Verify(
             c => c.SetAsync(
-                $"{TenantA}:{SharedKey}",
+                $"{TenantA}:gen-1:{SharedKey}",
                 It.IsAny<byte[]>(),
                 It.Is<DistributedCacheEntryOptions>(o => o.AbsoluteExpirationRelativeToNow == expiration),
                 It.IsAny<CancellationToken>()),
@@ -296,6 +327,8 @@ public class TenantAwareDistributedCacheProviderTests
     {
         // Arrange
         var mockCache = new Mock<IDistributedCache>();
+        mockCache.Setup(c => c.GetAsync($"{TenantA}:__gen", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Encoding.UTF8.GetBytes("gen-1"));
         var sut = new TenantAwareDistributedCacheProvider(
             mockCache.Object,
             _mockHttpContextAccessor.Object,
@@ -308,11 +341,194 @@ public class TenantAwareDistributedCacheProviderTests
         // Assert
         mockCache.Verify(
             c => c.SetAsync(
-                $"{TenantA}:{SharedKey}",
+                $"{TenantA}:gen-1:{SharedKey}",
                 It.IsAny<byte[]>(),
                 It.Is<DistributedCacheEntryOptions>(o => o.AbsoluteExpirationRelativeToNow == null),
                 It.IsAny<CancellationToken>()),
             Times.Once);
+    }
+
+    #endregion
+
+    #region Clearing
+
+    /// <summary>
+    /// Tests that a value stored for the current tenant is unreadable after ClearAsync.
+    /// </summary>
+    [Fact]
+    public async Task ClearAsync_AfterSet_GetAsyncReturnsDefault()
+    {
+        // Arrange
+        SetCurrentTenant(TenantA);
+        await _sut.SetAsync(SharedKey, "alpha");
+
+        // Act
+        await _sut.ClearAsync();
+
+        // Assert
+        (await _sut.GetAsync<string>(SharedKey)).Should().BeNull();
+    }
+
+    /// <summary>
+    /// Tests that ClearAsync for one tenant leaves another tenant's entries readable.
+    /// </summary>
+    [Fact]
+    public async Task ClearAsync_DoesNotAffectOtherTenantsEntries()
+    {
+        // Arrange
+        SetCurrentTenant(TenantA);
+        await _sut.SetAsync(SharedKey, "alpha");
+        SetCurrentTenant(TenantB);
+        await _sut.SetAsync(SharedKey, "beta");
+
+        // Act
+        SetCurrentTenant(TenantA);
+        await _sut.ClearAsync();
+
+        // Assert
+        (await _sut.GetAsync<string>(SharedKey)).Should().BeNull();
+        SetCurrentTenant(TenantB);
+        (await _sut.GetAsync<string>(SharedKey)).Should().Be("beta");
+    }
+
+    /// <summary>
+    /// Tests that a value stored after ClearAsync is readable, so the cleared tenant can keep using the cache.
+    /// </summary>
+    [Fact]
+    public async Task SetAsync_AfterClearAsync_StoresReadableValue()
+    {
+        // Arrange
+        SetCurrentTenant(TenantA);
+        await _sut.SetAsync(SharedKey, "alpha");
+        await _sut.ClearAsync();
+
+        // Act
+        await _sut.SetAsync(SharedKey, "gamma");
+
+        // Assert
+        (await _sut.GetAsync<string>(SharedKey)).Should().Be("gamma");
+    }
+
+    /// <summary>
+    /// Tests that ClearAsync replaces the tenant's generation token in the distributed cache.
+    /// </summary>
+    [Fact]
+    public async Task ClearAsync_ReplacesGenerationTokenInDistributedCache()
+    {
+        // Arrange
+        SetCurrentTenant(TenantA);
+        await _sut.SetAsync(SharedKey, "alpha");
+        var before = await _cache.GetAsync($"{TenantA}:__gen");
+
+        // Act
+        await _sut.ClearAsync();
+
+        // Assert
+        var after = await _cache.GetAsync($"{TenantA}:__gen");
+        after.Should().NotBeNull();
+        after.Should().NotBeEquivalentTo(before);
+    }
+
+    /// <summary>
+    /// Tests that a clear performed through one instance is seen by another instance that does not keep
+    /// generation tokens in process memory.
+    /// </summary>
+    [Fact]
+    public async Task ClearAsync_OnAnotherInstance_IsVisibleToUncachedInstance()
+    {
+        // Arrange
+        var writer = CreateProvider(TimeSpan.Zero);
+        var reader = CreateProvider(TimeSpan.Zero);
+        SetCurrentTenant(TenantA);
+        await reader.SetAsync(SharedKey, "alpha");
+
+        // Act
+        await writer.ClearAsync();
+
+        // Assert
+        (await reader.GetAsync<string>(SharedKey)).Should().BeNull();
+    }
+
+    /// <summary>
+    /// Tests that ClearAsync without a resolved tenant leaves the un-prefixed global entries in place,
+    /// because that namespace cannot be scoped to a single tenant.
+    /// </summary>
+    [Fact]
+    public async Task ClearAsync_WithoutResolvedTenant_LeavesGlobalEntriesInPlace()
+    {
+        // Arrange - no tenant item on the context
+        await _sut.SetAsync(SharedKey, "global");
+
+        // Act
+        await _sut.ClearAsync();
+
+        // Assert
+        (await _sut.GetAsync<string>(SharedKey)).Should().Be("global");
+    }
+
+    /// <summary>
+    /// Tests that the generation token is reused in process within the configured duration, so repeated
+    /// operations read it from the distributed cache only once.
+    /// </summary>
+    [Fact]
+    public async Task GetAndSetAsync_WithinGenerationCacheDuration_ReadsGenerationOnlyOnce()
+    {
+        // Arrange
+        var mockCache = new Mock<IDistributedCache>();
+        mockCache.Setup(c => c.GetAsync($"{TenantA}:__gen", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Encoding.UTF8.GetBytes("gen-1"));
+        var sut = new TenantAwareDistributedCacheProvider(
+            mockCache.Object,
+            _mockHttpContextAccessor.Object,
+            NullLogger<TenantAwareDistributedCacheProvider>.Instance,
+            Options.Create(new TenantAwareDistributedCacheOptions { GenerationCacheDuration = TimeSpan.FromMinutes(1) }));
+        SetCurrentTenant(TenantA);
+
+        // Act
+        await sut.GetAsync<string>(SharedKey);
+        await sut.SetAsync(SharedKey, "alpha");
+        await sut.GetAsync<string>(SharedKey);
+
+        // Assert
+        mockCache.Verify(c => c.GetAsync($"{TenantA}:__gen", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>
+    /// Tests that a zero generation cache duration makes every operation read the generation token from the distributed cache.
+    /// </summary>
+    [Fact]
+    public async Task GetAsync_WithZeroGenerationCacheDuration_ReadsGenerationOnEveryCall()
+    {
+        // Arrange
+        var mockCache = new Mock<IDistributedCache>();
+        mockCache.Setup(c => c.GetAsync($"{TenantA}:__gen", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Encoding.UTF8.GetBytes("gen-1"));
+        var sut = new TenantAwareDistributedCacheProvider(
+            mockCache.Object,
+            _mockHttpContextAccessor.Object,
+            NullLogger<TenantAwareDistributedCacheProvider>.Instance,
+            Options.Create(new TenantAwareDistributedCacheOptions { GenerationCacheDuration = TimeSpan.Zero }));
+        SetCurrentTenant(TenantA);
+
+        // Act
+        await sut.GetAsync<string>(SharedKey);
+        await sut.GetAsync<string>(SharedKey);
+
+        // Assert
+        mockCache.Verify(c => c.GetAsync($"{TenantA}:__gen", It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    /// <summary>
+    /// Tests that a negative generation cache duration is rejected when the provider is constructed.
+    /// </summary>
+    [Fact]
+    public void Constructor_WithNegativeGenerationCacheDuration_ThrowsArgumentOutOfRangeException()
+    {
+        // Act
+        var act = () => CreateProvider(TimeSpan.FromSeconds(-1));
+
+        // Assert
+        act.Should().Throw<ArgumentOutOfRangeException>().WithParameterName("options");
     }
 
     #endregion
