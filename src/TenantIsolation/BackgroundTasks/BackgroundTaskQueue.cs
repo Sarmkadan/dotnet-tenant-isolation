@@ -44,6 +44,16 @@ public class BackgroundTask
     /// Gets or sets the maximum number of retries for the task.
     /// </summary>
     public int MaxRetries { get; set; } = 3;
+
+    /// <summary>
+    /// Gets or sets the number of execution attempts made so far. Maintained by <see cref="BackgroundTaskHostedService"/>.
+    /// </summary>
+    internal int Attempts { get; set; }
+
+    /// <summary>
+    /// Gets or sets the delay before the first retry. Each subsequent retry doubles it.
+    /// </summary>
+    internal TimeSpan RetryBaseDelay { get; set; } = TimeSpan.FromSeconds(1);
 }
 
 /// <summary>
@@ -288,45 +298,56 @@ public class BackgroundTaskHostedService : BackgroundService
                 if (task == null)
                     continue;
 
-                (_taskQueue as BackgroundTaskQueue)?.IncrementRunningCount();
-                var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+                var queue = _taskQueue as BackgroundTaskQueue;
+                queue?.IncrementRunningCount();
 
                 try
                 {
-                    _logger.LogInformation("Executing background task '{TaskName}' (ID: {TaskId})",
-                        task.Name, task.Id);
+                    task.Attempts++;
+                    var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
-                    await task.WorkItem(stoppingToken);
-
-                    stopwatch.Stop();
-                    (_taskQueue as BackgroundTaskQueue)?.RecordTaskCompletion(stopwatch.ElapsedMilliseconds, true);
-
-                    _logger.LogInformation("Completed task '{TaskName}' in {DurationMs}ms",
-                        task.Name, stopwatch.ElapsedMilliseconds);
-                }
-                catch (OperationCanceledException)
-                {
-                    _logger.LogInformation("Task '{TaskName}' was cancelled", task.Name);
-                }
-                catch (Exception ex)
-                {
-                    stopwatch.Stop();
-                    (_taskQueue as BackgroundTaskQueue)?.RecordTaskCompletion(stopwatch.ElapsedMilliseconds, false);
-
-                    _logger.LogError(ex, "Error executing task '{TaskName}'", task.Name);
-
-                    // Re-queue failed task if retries remain
-                    if (task.MaxRetries > 0)
+                    try
                     {
-                        task.MaxRetries--;
-                        _taskQueue.QueueTask(task);
-                        _logger.LogInformation("Re-queued task '{TaskName}' for retry ({RetriesRemaining} remaining)",
-                            task.Name, task.MaxRetries);
+                        _logger.LogInformation("Executing background task '{TaskName}' (ID: {TaskId}), attempt {Attempt}",
+                            task.Name, task.Id, task.Attempts);
+
+                        await task.WorkItem(stoppingToken);
+
+                        stopwatch.Stop();
+                        queue?.RecordTaskCompletion(stopwatch.ElapsedMilliseconds, true);
+
+                        _logger.LogInformation("Completed task '{TaskName}' in {DurationMs}ms",
+                            task.Name, stopwatch.ElapsedMilliseconds);
+                    }
+                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                    {
+                        // Shutdown is not a failure and is never retried.
+                        _logger.LogInformation("Task '{TaskName}' was cancelled", task.Name);
+                    }
+                    catch (Exception ex)
+                    {
+                        stopwatch.Stop();
+
+                        if (task.Attempts <= task.MaxRetries && !stoppingToken.IsCancellationRequested)
+                        {
+                            var delay = GetRetryDelay(task);
+                            _logger.LogWarning(ex, "Task '{TaskName}' failed on attempt {Attempt}, retrying in {DelayMs}ms",
+                                task.Name, task.Attempts, delay.TotalMilliseconds);
+
+                            _ = RequeueAfterDelayAsync(task, delay, stoppingToken);
+                        }
+                        else
+                        {
+                            // Only the final attempt is recorded as a failure.
+                            queue?.RecordTaskCompletion(stopwatch.ElapsedMilliseconds, false);
+                            _logger.LogError(ex, "Error executing task '{TaskName}' after {Attempts} attempt(s)",
+                                task.Name, task.Attempts);
+                        }
                     }
                 }
                 finally
                 {
-                    (_taskQueue as BackgroundTaskQueue)?.DecrementRunningCount();
+                    queue?.DecrementRunningCount();
                 }
             }
             catch (OperationCanceledException)
@@ -340,6 +361,39 @@ public class BackgroundTaskHostedService : BackgroundService
         }
 
         _logger.LogInformation("Background task processor stopped");
+    }
+
+    /// <summary>
+    /// Computes the exponential backoff delay before the next retry of a task.
+    /// </summary>
+    /// <param name="task">The task whose last attempt failed.</param>
+    /// <returns>The base delay doubled for each failed attempt after the first.</returns>
+    private static TimeSpan GetRetryDelay(BackgroundTask task)
+    {
+        var exponent = Math.Min(Math.Max(task.Attempts - 1, 0), 10);
+        return TimeSpan.FromTicks(task.RetryBaseDelay.Ticks * (1L << exponent));
+    }
+
+    /// <summary>
+    /// Waits for the backoff delay without blocking the processing loop, then re-enqueues the task.
+    /// Returns silently if the stopping token is cancelled during the delay; the task is then dropped.
+    /// </summary>
+    /// <param name="task">The task to re-enqueue.</param>
+    /// <param name="delay">The backoff delay to wait before re-enqueueing.</param>
+    /// <param name="stoppingToken">The host stopping token that aborts the wait.</param>
+    private async Task RequeueAfterDelayAsync(BackgroundTask task, TimeSpan delay, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await Task.Delay(delay, stoppingToken);
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogInformation("Retry of task '{TaskName}' cancelled during backoff", task.Name);
+            return;
+        }
+
+        _taskQueue.QueueTask(task);
     }
 }
 

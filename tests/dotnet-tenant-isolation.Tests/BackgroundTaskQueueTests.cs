@@ -486,4 +486,139 @@ public class BackgroundTaskQueueTests
         dequeuedTasks.Select(t => t.Name).Should().BeEquivalentTo(tasks.Select(t => t.Name));
         _loggerMock.Object.LogInformation("Test {TestName}: Assertion passed", nameof(MultipleDequeueAsyncCalls_WithSufficientTasks_ReturnsAllTasks));
     }
+
+    /// <summary>
+    /// Verifies that a task failing twice and then succeeding runs three times and is recorded as one completed task.
+    /// </summary>
+    [Fact]
+    public async Task HostedService_TaskFailingTwiceThenSucceeding_RunsThreeTimesAndCountsOneCompleted()
+    {
+        // Arrange
+        var attempts = 0;
+        var task = new BackgroundTask
+        {
+            Name = "Flaky Task",
+            MaxRetries = 3,
+            RetryBaseDelay = TimeSpan.FromMilliseconds(5),
+            WorkItem = async _ =>
+            {
+                await Task.Yield();
+                if (Interlocked.Increment(ref attempts) <= 2)
+                    throw new InvalidOperationException("Transient failure");
+            }
+        };
+        var service = CreateHostedService();
+        await service.StartAsync(CancellationToken.None);
+
+        // Act
+        _queue.QueueTask(task);
+        await WaitUntilAsync(() => _queue.GetStatistics().CompletedTasks == 1);
+        await service.StopAsync(CancellationToken.None);
+
+        // Assert
+        attempts.Should().Be(3);
+        var stats = _queue.GetStatistics();
+        stats.CompletedTasks.Should().Be(1);
+        stats.FailedTasks.Should().Be(0);
+        stats.RunningTasks.Should().Be(0);
+    }
+
+    /// <summary>
+    /// Verifies that a task that always fails with MaxRetries = 2 runs three times and is recorded as one failed task.
+    /// </summary>
+    [Fact]
+    public async Task HostedService_TaskAlwaysFailingWithMaxRetriesTwo_RunsThreeTimesAndCountsOneFailed()
+    {
+        // Arrange
+        var attempts = 0;
+        var task = new BackgroundTask
+        {
+            Name = "Broken Task",
+            MaxRetries = 2,
+            RetryBaseDelay = TimeSpan.FromMilliseconds(5),
+            WorkItem = async _ =>
+            {
+                await Task.Yield();
+                Interlocked.Increment(ref attempts);
+                throw new InvalidOperationException("Permanent failure");
+            }
+        };
+        var service = CreateHostedService();
+        await service.StartAsync(CancellationToken.None);
+
+        // Act
+        _queue.QueueTask(task);
+        await WaitUntilAsync(() => _queue.GetStatistics().FailedTasks == 1);
+        await service.StopAsync(CancellationToken.None);
+
+        // Assert
+        attempts.Should().Be(3);
+        var stats = _queue.GetStatistics();
+        stats.FailedTasks.Should().Be(1);
+        stats.CompletedTasks.Should().Be(0);
+        stats.RunningTasks.Should().Be(0);
+    }
+
+    /// <summary>
+    /// Verifies that stopping the host during the retry backoff returns promptly, never runs the task again,
+    /// and does not record a failure.
+    /// </summary>
+    [Fact]
+    public async Task HostedService_StopDuringBackoff_StopsCleanlyWithoutRetryOrFailure()
+    {
+        // Arrange
+        var attempts = 0;
+        var task = new BackgroundTask
+        {
+            Name = "Backoff Task",
+            MaxRetries = 3,
+            RetryBaseDelay = TimeSpan.FromMinutes(1),
+            WorkItem = async _ =>
+            {
+                await Task.Yield();
+                Interlocked.Increment(ref attempts);
+                throw new InvalidOperationException("Failure before backoff");
+            }
+        };
+        var service = CreateHostedService();
+        await service.StartAsync(CancellationToken.None);
+        _queue.QueueTask(task);
+        await WaitUntilAsync(() => Volatile.Read(ref attempts) == 1);
+        // Give the failure handler time to schedule the one-minute backoff before stopping.
+        await Task.Delay(100);
+
+        // Act
+        var stopwatch = Stopwatch.StartNew();
+        await service.StopAsync(CancellationToken.None);
+        stopwatch.Stop();
+        await Task.Delay(50);
+
+        // Assert
+        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
+        attempts.Should().Be(1);
+        var stats = _queue.GetStatistics();
+        stats.PendingTasks.Should().Be(0);
+        stats.CompletedTasks.Should().Be(0);
+        stats.FailedTasks.Should().Be(0);
+        stats.RunningTasks.Should().Be(0);
+    }
+
+    private BackgroundTaskHostedService CreateHostedService()
+    {
+        var hostedLoggerMock = new Mock<ILogger<BackgroundTaskHostedService>>();
+        var serviceProviderMock = new Mock<IServiceProvider>();
+        return new BackgroundTaskHostedService(_queue, hostedLoggerMock.Object, serviceProviderMock.Object);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 5000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline)
+                throw new TimeoutException("Condition was not met within the timeout.");
+
+            await Task.Delay(10);
+        }
+    }
 }
