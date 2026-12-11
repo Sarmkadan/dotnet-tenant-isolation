@@ -30,6 +30,7 @@ public class TenantResolutionMiddleware
     private readonly TenantIsolationOptions _tenantIsolationOptions;
     private readonly ICacheProvider _cacheProvider;
     private readonly IMemoryCache _memoryCache;
+    private readonly TenantResolutionCacheInvalidator? _cacheInvalidator;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TenantResolutionMiddleware"/> class.
@@ -39,18 +40,24 @@ public class TenantResolutionMiddleware
     /// <param name="tenantIsolationOptions">The tenant isolation configuration options.</param>
     /// <param name="cacheProvider">The provider used to cache resolved tenants.</param>
     /// <param name="memoryCache">The in-memory cache used by the middleware.</param>
+    /// <param name="cacheInvalidator">
+    /// Optional. Records each cache key written for a resolved tenant so that the entry is removed when the tenant changes.
+    /// When <c>null</c>, cached resolutions are not evicted on tenant changes and expire only after their TTL.
+    /// </param>
     public TenantResolutionMiddleware(
         RequestDelegate next,
         ILogger<TenantResolutionMiddleware> logger,
         IOptions<TenantIsolationOptions> tenantIsolationOptions,
         ICacheProvider cacheProvider,
-        IMemoryCache memoryCache)
+        IMemoryCache memoryCache,
+        TenantResolutionCacheInvalidator? cacheInvalidator = null)
     {
         _next = next;
         _logger = logger;
         _tenantIsolationOptions = tenantIsolationOptions.Value;
         _cacheProvider = cacheProvider;
         _memoryCache = memoryCache;
+        _cacheInvalidator = cacheInvalidator;
     }
 
     /// <summary>
@@ -146,6 +153,7 @@ public class TenantResolutionMiddleware
                 var cacheDuration = TimeSpan.FromMinutes(_tenantIsolationOptions.CacheExpirationMinutes > 0
                     ? _tenantIsolationOptions.CacheExpirationMinutes
                     : 5);
+                _cacheInvalidator?.Track(tenant.Id, storeKey);
                 await _cacheProvider.SetAsync(storeKey, new CachedTenantResolution(tenant, resolvedStrategy!.Value), cacheDuration);
                 _logger.LogDebug("Tenant {TenantId} cached by {Strategy} for {DurationMinutes} minutes",
                     tenant.Id, resolvedStrategy.Value, cacheDuration.TotalMinutes);

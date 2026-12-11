@@ -77,6 +77,10 @@ public static class ServiceRegistrationExtensions
         services.AddSingleton<IDynamicTenantStore, DynamicTenantStore>();
         services.AddHostedService<TenantStoreBackgroundReloadService>();
 
+        // Evicts cached tenant resolutions when the store registers, updates or removes a tenant.
+        // Resolved when TenantResolutionMiddleware is constructed, which subscribes it to the store.
+        services.AddSingleton<TenantResolutionCacheInvalidator>();
+
         // Register event bus
         if (options.EnableEventBus)
         {
