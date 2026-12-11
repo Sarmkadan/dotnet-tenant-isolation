@@ -11,7 +11,9 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Moq;
+using TenantIsolation.Constants;
 using TenantIsolation.Middleware;
+using TenantIsolation.Models;
 using Xunit;
 
 namespace TenantIsolation.Tests;
@@ -229,6 +231,102 @@ public class RateLimitingMiddlewareTests
         statusCodes.Count(code => code == StatusCodes.Status200OK).Should().Be(50);
         statusCodes.Count(code => code == StatusCodes.Status429TooManyRequests).Should().Be(150);
         Volatile.Read(ref nextCalls).Should().Be(50);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_TenantOverride_AdmitsOverrideLimitAndReportsItInHeader()
+    {
+        // Arrange
+        var nextMock = new Mock<RequestDelegate>();
+        nextMock.Setup(x => x.Invoke(It.IsAny<HttpContext>())).Returns(Task.CompletedTask);
+        var premiumTenantId = Guid.NewGuid();
+        var options = new RateLimitOptions
+        {
+            RequestsPerMinute = 1,
+            TenantOverrides = new Dictionary<Guid, int> { [premiumTenantId] = 3 }
+        };
+        var middleware = new RateLimitingMiddleware(nextMock.Object, _loggerMock.Object, options);
+        var ip = IPAddress.Parse("192.0.2.50");
+        var premiumContexts = Enumerable.Range(0, 4)
+            .Select(_ => CreateTenantContext(premiumTenantId, ip))
+            .ToList();
+        var standardTenantId = Guid.NewGuid();
+        var standardFirst = CreateTenantContext(standardTenantId, ip);
+        var standardSecond = CreateTenantContext(standardTenantId, ip);
+
+        // Act
+        foreach (var context in premiumContexts)
+        {
+            await middleware.InvokeAsync(context);
+        }
+        await middleware.InvokeAsync(standardFirst);
+        await middleware.InvokeAsync(standardSecond);
+
+        // Assert
+        premiumContexts.Take(3).Should().OnlyContain(c => c.Response.StatusCode == StatusCodes.Status200OK);
+        premiumContexts.Take(3).Should().OnlyContain(c => c.Response.Headers["X-RateLimit-Limit"].ToString() == "3");
+        premiumContexts[3].Response.StatusCode.Should().Be(StatusCodes.Status429TooManyRequests);
+        standardFirst.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        standardFirst.Response.Headers["X-RateLimit-Limit"].ToString().Should().Be("1");
+        standardSecond.Response.StatusCode.Should().Be(StatusCodes.Status429TooManyRequests);
+        nextMock.Verify(x => x.Invoke(It.IsAny<HttpContext>()), Times.Exactly(4));
+    }
+
+    [Fact]
+    public async Task InvokeAsync_TenantLimitResolver_AppliesLimitDerivedFromTenantPlan()
+    {
+        // Arrange
+        var nextMock = new Mock<RequestDelegate>();
+        nextMock.Setup(x => x.Invoke(It.IsAny<HttpContext>())).Returns(Task.CompletedTask);
+        var options = new RateLimitOptions
+        {
+            RequestsPerMinute = 1,
+            TenantLimitResolver = tenant => tenant.PlanId == "enterprise" ? 4 : null
+        };
+        var middleware = new RateLimitingMiddleware(nextMock.Object, _loggerMock.Object, options);
+        var ip = IPAddress.Parse("192.0.2.60");
+        var enterpriseContext = CreateTenantContext(Guid.NewGuid(), ip, planId: "enterprise");
+        var basicContext = CreateTenantContext(Guid.NewGuid(), ip, planId: "basic");
+
+        // Act
+        await middleware.InvokeAsync(enterpriseContext);
+        await middleware.InvokeAsync(basicContext);
+
+        // Assert
+        enterpriseContext.Response.Headers["X-RateLimit-Limit"].ToString().Should().Be("4");
+        enterpriseContext.Response.Headers["X-RateLimit-Remaining"].ToString().Should().Be("3");
+        basicContext.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        basicContext.Response.Headers["X-RateLimit-Limit"].ToString().Should().Be("1");
+    }
+
+    [Fact]
+    public async Task InvokeAsync_TenantOverrideAndResolver_OverrideWins()
+    {
+        // Arrange
+        var nextMock = new Mock<RequestDelegate>();
+        nextMock.Setup(x => x.Invoke(It.IsAny<HttpContext>())).Returns(Task.CompletedTask);
+        var tenantId = Guid.NewGuid();
+        var options = new RateLimitOptions
+        {
+            RequestsPerMinute = 1,
+            TenantOverrides = new Dictionary<Guid, int> { [tenantId] = 2 },
+            TenantLimitResolver = _ => 10
+        };
+        var middleware = new RateLimitingMiddleware(nextMock.Object, _loggerMock.Object, options);
+        var context = CreateTenantContext(tenantId, IPAddress.Parse("192.0.2.70"));
+
+        // Act
+        await middleware.InvokeAsync(context);
+
+        // Assert
+        context.Response.Headers["X-RateLimit-Limit"].ToString().Should().Be("2");
+    }
+
+    private static DefaultHttpContext CreateTenantContext(Guid tenantId, IPAddress remoteIp, string? planId = null)
+    {
+        var context = CreateContext(tenantId.ToString(), remoteIp);
+        context.Items[TenantConstants.CurrentTenantContextKey] = new Tenant { Id = tenantId, PlanId = planId };
+        return context;
     }
 
     private static DefaultHttpContext CreateContext(string tenantId, IPAddress remoteIp, string path = "/api/test")

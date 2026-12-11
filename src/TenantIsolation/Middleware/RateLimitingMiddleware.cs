@@ -8,6 +8,8 @@
 using System.Collections.Concurrent;
 using System.Net;
 using Microsoft.Extensions.Logging;
+using TenantIsolation.Constants;
+using TenantIsolation.Models;
 
 namespace TenantIsolation.Middleware;
 
@@ -81,15 +83,17 @@ public class RateLimitingMiddleware
         var remoteIp = context.Connection.RemoteIpAddress?.ToString() ?? UnknownIp;
         var key = $"{tenantId}:{remoteIp}";
 
+        var requestsPerMinute = ResolveRequestsPerMinute(context);
+
         CleanupExpiredBuckets();
-        var bucket = _buckets.GetOrAdd(key, _ => new RateLimitBucket(_options.RequestsPerMinute));
+        var bucket = _buckets.GetOrAdd(key, _ => new RateLimitBucket(requestsPerMinute));
         var state = bucket.TryConsumeToken();
 
         // Check if rate limit exceeded
         if (!state.Allowed)
         {
             _logger.LogWarning(RateLimitExceededLogMessage,
-                key, state.RequestCount, _options.RequestsPerMinute);
+                key, state.RequestCount, requestsPerMinute);
 
             context.Response.StatusCode = (int)HttpStatusCode.TooManyRequests;
             context.Response.Headers[RetryAfterHeader] = _options.RetryAfterSeconds.ToString();
@@ -104,13 +108,28 @@ public class RateLimitingMiddleware
         // Add rate limit headers to response
         if (!context.Response.HasStarted)
         {
-            context.Response.Headers[RateLimitLimitHeader] = _options.RequestsPerMinute.ToString();
+            context.Response.Headers[RateLimitLimitHeader] = requestsPerMinute.ToString();
             context.Response.Headers[RateLimitRemainingHeader] = state.RemainingTokens.ToString();
             context.Response.Headers[RateLimitResetHeader] = state.ResetTime.ToString(RoundTripDateTimeFormat);
         }
 
         await _next(context);
         _logger.LogDebug(RequestFinishedLogMessage, context.Request.Path);
+    }
+
+    /// <summary>
+    /// Returns the effective requests-per-minute limit for the request: the <see cref="RateLimitOptions.TenantOverrides"/>
+    /// entry for the resolved tenant, else <see cref="RateLimitOptions.TenantLimitResolver"/>, else the global limit.
+    /// </summary>
+    private int ResolveRequestsPerMinute(HttpContext context)
+    {
+        if (!context.Items.TryGetValue(TenantConstants.CurrentTenantContextKey, out var value) || value is not Tenant tenant)
+            return _options.RequestsPerMinute;
+
+        if (_options.TenantOverrides.TryGetValue(tenant.Id, out var overrideLimit))
+            return overrideLimit;
+
+        return _options.TenantLimitResolver?.Invoke(tenant) ?? _options.RequestsPerMinute;
     }
 
     private void CleanupExpiredBuckets()
@@ -225,6 +244,21 @@ public class RateLimitOptions
     /// Maximum requests per minute per tenant/IP
     /// </summary>
     public int RequestsPerMinute { get; set; } = DefaultRequestsPerMinute;
+
+    /// <summary>
+    /// Requests-per-minute limits for specific tenants, keyed by <see cref="Tenant.Id"/>. An entry replaces
+    /// <see cref="RequestsPerMinute"/> and <see cref="TenantLimitResolver"/> for that tenant. Read on every request,
+    /// so it must not be modified while requests are being processed.
+    /// </summary>
+    public Dictionary<Guid, int> TenantOverrides { get; set; } = new();
+
+    /// <summary>
+    /// Derives a requests-per-minute limit from the resolved tenant (for example from its <see cref="Tenant.PlanId"/>).
+    /// Return <see langword="null"/> to fall back to <see cref="RequestsPerMinute"/>. Invoked on every request from a
+    /// tenant without a <see cref="TenantOverrides"/> entry, so it should be cheap and must not throw. Code-only: it cannot
+    /// be bound from configuration.
+    /// </summary>
+    public Func<Tenant, int?>? TenantLimitResolver { get; set; }
 
     /// <summary>
     /// Seconds to wait before retry (sent in Retry-After header)

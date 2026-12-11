@@ -6,6 +6,7 @@
 // =============================================================================
 
 using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting; // Add this for IHostedService
@@ -222,8 +223,10 @@ public static class ServiceRegistrationExtensions
         // Tenant validation - must run before rate limiting so the bucket key includes the tenant
         app.UseMiddleware<TenantResolutionMiddleware>();
 
-        // Rate limiting
-        app.UseMiddleware<RateLimitingMiddleware>();
+        // Rate limiting - options bind from the "RateLimiting" section; defaults apply when it is absent
+        var rateLimitOptions = new RateLimitOptions();
+        app.ApplicationServices.GetService<IConfiguration>()?.GetSection("RateLimiting").Bind(rateLimitOptions);
+        app.UseMiddleware<RateLimitingMiddleware>(rateLimitOptions);
 
         return app;
     }
